@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>BeatPad Remote</title>
+<meta name="theme-color" content="#1e2023">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+:root{--amber:#ffb23e;--red:#ff3b3b;--green:#3be37a;--blue:#4fb6ff;--silk:#d4d6da;--dim:#8a8e95}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#16171a;color:var(--silk);font-family:"Helvetica Neue",Arial,system-ui,sans-serif;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+body{display:flex;flex-direction:column;padding:max(10px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom));gap:10px;user-select:none;-webkit-user-select:none}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.logo{font-weight:900;letter-spacing:.14em;font-size:18px}.logo b{color:var(--red)}
+.lcd{flex:1;background:#050607;border-radius:6px;padding:7px 10px;font:700 12px ui-monospace,monospace;color:var(--amber);box-shadow:inset 0 1px 4px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.dot{width:10px;height:10px;border-radius:50%;background:#555;flex:none}.dot.ok{background:var(--green);box-shadow:0 0 8px var(--green)}.dot.bad{background:var(--red)}
+.banks{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button{font-family:inherit}
+.b{border:0;border-radius:7px;background:linear-gradient(#4b4e53,#35373b);color:#eee;font-weight:800;font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:12px 4px;box-shadow:0 0 0 1px #0b0c0d,0 3px 0 #0e0f11;touch-action:manipulation}
+.b.on{color:#fff;box-shadow:0 0 0 1px #0b0c0d,0 3px 0 #0e0f11,inset 0 -3px 0 var(--led,var(--blue))}
+.b.rec{--led:var(--red)}.b.go{--led:var(--green)}
+.pads{flex:1;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);gap:8px;background:#0b0c0e;border-radius:10px;padding:8px;min-height:0}
+.pad{--led:56,200,255;position:relative;border:0;border-radius:7px;background:radial-gradient(120% 90% at 50% 0%,#4a4d52,#2e3033);box-shadow:0 0 0 2px rgba(var(--led),.3),inset 0 -4px 8px rgba(0,0,0,.45);color:#e9ebee;touch-action:none;overflow:hidden;padding:0}
+.pad.empty{--led:110,112,120}.pad.empty .nm{color:#6d7177}
+.pad::after{content:"";position:absolute;inset:0;background:radial-gradient(circle,rgba(var(--led),.95),rgba(var(--led),.25) 70%);opacity:0;pointer-events:none}
+.pad.hit::after{animation:f .3s ease-out}@keyframes f{0%{opacity:var(--v,1)}to{opacity:0}}
+.pad .n{position:absolute;left:6px;top:5px;font-size:10px;font-weight:800;color:#8f939a}
+.pad .nm{position:absolute;left:4px;right:4px;bottom:6px;font-size:9px;font-weight:800;text-transform:uppercase;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.connect{position:fixed;inset:0;background:#16171a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;z-index:5}
+.connect input{font:700 18px ui-monospace,monospace;padding:12px;border-radius:8px;border:1px solid #33363b;background:#0d0e10;color:#fff;text-align:center;width:min(280px,90vw)}
+.connect p{color:var(--dim);max-width:340px;line-height:1.5;margin:0}
+</style>
+</head>
+<body>
+<div class="top"><span class="dot" id="dot"></span><span class="logo">BEAT<b>PAD</b></span><div class="lcd" id="lcd">REMOTE</div></div>
+<div class="banks" id="banks"></div>
+<div class="pads" id="pads"></div>
+<div class="tr">
+  <button class="b go" id="play">▶ / ■</button>
+  <button class="b rec" id="rec">Rec</button>
+  <button class="b" id="nr">Repeat</button>
+  <button class="b" id="metro">Metro</button>
+</div>
+<div class="connect" id="connect">
+  <div class="logo" style="font-size:28px">BEAT<b>PAD</b></div>
+  <p id="cmsg">Open BeatPad on your computer, go to Setup → Phone, press Start, then scan the QR code — or type the pairing code here.</p>
+  <input id="code" placeholder="bp-xxxxxx" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Pairing code">
+  <button class="b go" id="go" style="width:min(280px,90vw)">Connect</button>
+</div>
+<script src="lib/peerjs.min.js"></script>
+<script src="js/remote.js"></script>
+</body>
+</html>

@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BeatPad SP-16 — Web Sampler &amp; Beat Maker</title>
+<meta name="description" content="A browser-based MPC-style sampling workstation: 64 velocity-sensitive pads, patterns and songs, chop, time-stretch, effects, MIDI, and MP3/WAV/stem/MIDI export.">
+<meta name="theme-color" content="#1e2023">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#pads">Skip to pads</a>
+<div class="wrap">
+ <div class="unit">
+  <main class="chassis" id="chassis">
+   <i class="screw tl"></i><i class="screw tr"></i><i class="screw bl"></i><i class="screw br"></i>
+
+   <header class="plate">
+     <div class="brand"><h1 class="logo">BEAT<b>PAD</b></h1><span class="model">SP-16</span><span class="tag">Sampling Workstation</span></div>
+     <nav class="utils" aria-label="Project">
+       <button class="hw sm" id="btnUndo" aria-label="Undo" title="Undo (Ctrl/Cmd+Z)">↶ Undo</button>
+       <button class="hw sm" id="btnRedo" aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)">↷ Redo</button>
+       <button class="hw sm" id="btnLibrary">Library</button>
+       <button class="hw sm" id="btnMixer">Mixer · FX</button>
+       <button class="hw sm" id="btnSettings">Setup</button>
+       <button class="hw sm" id="btnSave">Save</button>
+       <button class="hw sm" id="btnOpen">Open</button>
+       <button class="hw sm" id="btnTour" title="Replay the tour">Help</button>
+     </nav>
+   </header>
+
+   <div class="strip">
+     <div class="status" aria-hidden="true">
+       <div class="sled pwr"><i></i>Power</div>
+       <div class="sled play"><i></i>Play</div>
+       <div class="sled rec"><i></i>Rec</div>
+       <div class="sled met"><i></i>Metro</div>
+       <div class="sled midi" id="midiLed"><i></i>MIDI</div>
+       <div class="grille"></div>
+     </div>
+     <div class="screen" id="screen">
+       <div class="scr-top"><span id="scrPad">PAD A01</span><span id="scrMode">READY</span></div>
+       <canvas id="wave" aria-label="Sample waveform. Drag the S and E markers to trim." role="img"></canvas>
+       <div class="scr-info" id="scrInfo"></div>
+       <div class="scr-status" id="status" role="status" aria-live="polite"></div>
+     </div>
+     <div class="meterbox" aria-hidden="true"><canvas id="meter" width="28" height="120"></canvas><div class="mlab">L R</div></div>
+   </div>
+
+   <div class="main">
+     <div class="left">
+       <section class="sect" aria-label="Sample">
+         <div class="st">Sample</div>
+         <div class="btn-grid">
+           <button class="hw rec" id="btnRecSample">Sample<br>Record</button>
+           <button class="hw" id="btnLoadFile">Load<br>File</button>
+           <button class="hw orange" id="btnEdit">Sample<br>Edit</button>
+           <button class="hw orange" id="btnChop">Chop</button>
+           <button class="hw blue" id="btnMapKey">Map<br>Key/MIDI</button>
+           <button class="hw blue" id="btnReverse" aria-pressed="false">Reverse</button>
+         </div>
+       </section>
+       <section class="sect" id="padCtl" aria-label="Pad controls">
+         <div class="st">Pads</div>
+         <div class="banks" id="banks" role="group" aria-label="Pad bank">
+           <button class="hw sm blue bank" data-b="0">A</button><button class="hw sm blue bank" data-b="1">B</button><button class="hw sm blue bank" data-b="2">C</button><button class="hw sm blue bank" data-b="3">D</button>
+         </div>
+         <div class="row">
+           <button class="hw blue" id="btnFull" aria-pressed="false">Full<br>Level</button>
+           <button class="hw blue" id="btnNR" aria-pressed="false">Note<br>Repeat</button>
+         </div>
+         <select id="nrRate" class="lcdsel" aria-label="Note repeat rate">
+           <option value="1">1/4</option><option value="0.5">1/8</option><option value="0.3333333">1/8 T</option>
+           <option value="0.25" selected>1/16</option><option value="0.1666667">1/16 T</option><option value="0.125">1/32</option><option value="0.0833333">1/32 T</option>
+         </select>
+       </section>
+       <section class="sect fader-wrap" aria-label="Master volume">
+         <div class="st" style="align-self:stretch">Master</div>
+         <div class="fslot"><input type="range" class="hfader" id="fader" min="0" max="100" value="80" aria-label="Master volume"></div>
+         <div id="faderVal" class="chip">80</div>
+       </section>
+     </div>
+
+     <div class="center">
+       <div class="knobs" id="knobs">
+         <button class="hw sm kpage" id="btnKPage" aria-label="Knob page"><span>Page</span><b id="kPageLbl">1/3</b></button>
+         <div class="knob" id="k1"><div class="ring"><div class="dial"></div></div><div class="kl"></div><div class="kv"></div></div>
+         <div class="knob" id="k2"><div class="ring"><div class="dial"></div></div><div class="kl"></div><div class="kv"></div></div>
+         <div class="knob" id="k3"><div class="ring"><div class="dial"></div></div><div class="kl"></div><div class="kv"></div></div>
+       </div>
+       <div class="pads" id="pads" role="group" aria-label="Pads"></div>
+       <div class="padlegend"><span id="bankLbl">BANK A</span><span>TAP CENTER = LOUDER</span></div>
+     </div>
+
+     <div class="right">
+       <section class="sect" id="transportMain" aria-label="Transport">
+         <div class="st">Tempo</div>
+         <div class="bpmbox">
+           <button class="hw sq" id="bpmDown" aria-label="Slower">−</button>
+           <div style="flex:1;text-align:center"><input id="bpm" type="number" min="40" max="240" value="90" aria-label="Tempo in BPM"><small>BPM</small></div>
+           <button class="hw sq" id="bpmUp" aria-label="Faster">+</button>
+         </div>
+         <div class="row">
+           <button class="hw" id="btnStop">■ Stop</button>
+           <button class="hw go" id="btnPlay" aria-pressed="false">▶ Play</button>
+         </div>
+       </section>
+       <section class="sect" id="patternBox" aria-label="Pattern">
+         <div class="st">Pattern</div>
+         <div class="patrow">
+           <button class="hw sq" id="patPrev" aria-label="Previous pattern">◀</button>
+           <div class="patlcd" id="patLbl" aria-live="polite">P01</div>
+           <button class="hw sq" id="patNext" aria-label="Next pattern">▶</button>
+         </div>
+         <div class="row">
+           <select id="patBars" class="lcdsel" aria-label="Pattern length"><option value="1">1 BAR</option><option value="2">2 BARS</option><option value="3">3 BARS</option><option value="4">4 BARS</option></select>
+           <button class="hw blue" id="btnSong" aria-pressed="false">Song<br>Mode</button>
+         </div>
+       </section>
+       <section class="sect" aria-label="Sequence">
+         <div class="st">Sequence</div>
+         <div class="row">
+           <button class="hw rec" id="btnSeqRec" aria-pressed="false">Seq<br>Record</button>
+           <button class="hw blue" id="btnMetro" aria-pressed="false">Metro</button>
+           <button class="hw" id="btnTap">Tap<br>Tempo</button>
+         </div>
+         <div class="row">
+           <button class="hw blue" id="btnQuant" aria-pressed="true">Quantize</button>
+           <div class="swingrow">
+             <label for="swing">SWING <span id="swingVal" class="chip">0%</span></label>
+             <input type="range" class="hfader mini" id="swing" min="0" max="60" value="0">
+           </div>
+         </div>
+       </section>
+       <section class="sect" id="exportBox" aria-label="Export">
+         <div class="st">Export</div>
+         <div class="row">
+           <select id="exportWhat" class="lcdsel" aria-label="Export type">
+             <option value="mp3">MIX · MP3</option><option value="wav">MIX · WAV</option><option value="stems">STEMS · ZIP</option><option value="midi">MIDI FILE</option>
+           </select>
+           <select id="exportRange" class="lcdsel" aria-label="Export range">
+             <option value="1">PATTERN ×1</option><option value="2">PATTERN ×2</option><option value="4" selected>PATTERN ×4</option><option value="8">PATTERN ×8</option><option value="song">SONG</option>
+           </select>
+         </div>
+         <div class="row">
+           <button class="hw orange" id="btnExport">Export</button>
+           <button class="hw rec" id="btnTake" aria-pressed="false">Rec<br>Take</button>
+         </div>
+       </section>
+     </div>
+   </div>
+
+   <section class="seq" id="seq" aria-label="Sequencer">
+     <div class="seq-head">
+       <div class="seqtabs" role="tablist">
+         <button class="stab on" id="tabPattern" role="tab" aria-selected="true">Pattern</button>
+         <button class="stab" id="tabSong" role="tab" aria-selected="false">Song</button>
+       </div>
+       <div class="seqtools" id="patTools">
+         <div class="barpages" id="barPages" role="group" aria-label="Bar page"></div>
+         <button class="mini" id="btnFollow" aria-pressed="true">Follow</button>
+         <button class="mini" id="btnStepEdit" aria-pressed="false">Step Edit</button>
+         <button class="mini" id="btnDouble">Double</button>
+         <button class="mini" id="btnCopyPat">Copy →</button>
+         <button class="mini" id="btnClear">Clear</button>
+       </div>
+     </div>
+     <div id="patPane">
+       <div class="grid-wrap"><div class="grid" id="grid"></div></div>
+       <div class="stepedit" id="stepEditor" hidden>
+         <b id="seLbl">—</b>
+         <label>Velocity <input type="range" id="seVel" min="1" max="127"><span class="chip" id="seVelV"></span></label>
+         <label>Nudge <input type="range" id="seNudge" min="-50" max="50"><span class="chip" id="seNudgeV"></span></label>
+         <label>Chance <input type="range" id="seProb" min="5" max="100" step="5"><span class="chip" id="seProbV"></span></label>
+         <button class="mini" id="seDel">Delete</button>
+       </div>
+       <p class="hint" id="seqHint">Click cells to add hits · brighter = louder · M mute · S solo · Space play/stop</p>
+     </div>
+     <div id="songPane" hidden>
+       <div id="songList" class="songlist"></div>
+       <div class="row" style="max-width:520px;margin-top:10px">
+         <button class="mini" id="songAdd">+ Add Step</button>
+         <span class="hint" id="songInfo"></span>
+       </div>
+     </div>
+   </section>
+  </main>
+ </div>
+ <footer class="foot">BeatPad SP-16 · 64-pad web sampler · works offline once loaded</footer>
+</div>
+
+<input type="file" id="fileAudio" accept="audio/*" hidden>
+<input type="file" id="fileProject" accept=".json,application/json" hidden>
+
+<!-- LIBRARY -->
+<div class="modal" id="library" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="libTitle">
+    <div class="sheet-head"><h2 id="libTitle">Sound Library</h2><button class="x" data-close aria-label="Close">✕</button></div>
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-tab="kit">Sounds</button>
+      <button class="tab" data-tab="kits">Kits</button>
+      <button class="tab" data-tab="fs">Freesound</button>
+      <button class="tab" data-tab="url">From URL</button>
+    </div>
+    <div class="sheet-body">
+      <div class="target">Load into <select id="libTarget" aria-label="Target pad"></select></div>
+      <div data-pane="kit"><div id="libList"></div></div>
+      <div data-pane="kits" hidden>
+        <div class="grp">Starter kits</div>
+        <div id="starterKits"></div>
+        <div class="grp">My kits</div>
+        <div class="field"><input id="kitName" placeholder="Kit name" maxlength="40"><button class="mini blue" id="kitSave">Save current bank</button></div>
+        <div id="myKits" class="note"></div>
+        <p class="note">Kits load into the bank chosen below. Saved kits live in this browser.</p>
+        <div class="target">Into bank <select id="kitBank" aria-label="Target bank"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></div>
+      </div>
+      <div data-pane="fs" hidden>
+        <p class="note">Search 600,000+ free Creative Commons sounds on <a href="https://freesound.org" target="_blank" rel="noopener">Freesound</a>. Get a free API key <a href="https://freesound.org/apiv2/apply" target="_blank" rel="noopener">here</a> and paste it below — it's stored only in your browser.</p>
+        <div class="field"><input id="fsKey" type="password" placeholder="Freesound API key" autocomplete="off" aria-label="Freesound API key"></div>
+        <div class="field"><input id="fsQuery" placeholder="e.g. vinyl snare, 808, vocal chop" enterkeyhint="search" aria-label="Search"><button class="mini blue" id="fsGo">Search</button></div>
+        <div id="fsOut" class="note"></div>
+      </div>
+      <div data-pane="url" hidden>
+        <p class="note">Paste a direct link to an audio file (.wav, .mp3, .ogg). The host must allow cross-origin downloads (CORS) — GitHub raw links work well.</p>
+        <div class="field"><input id="urlIn" placeholder="https://…/sound.wav" aria-label="Audio URL"><button class="mini blue" id="urlGo">Load</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SAMPLE EDIT -->
+<div class="modal" id="editModal" hidden>
+  <div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="editTitle">
+    <div class="sheet-head"><h2 id="editTitle">Sample Edit</h2><button class="x" data-close aria-label="Close">✕</button></div>
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-tab="pad">Pad</button>
+      <button class="tab" data-tab="chop">Chop</button>
+      <button class="tab" data-tab="warp">Warp</button>
+      <button class="tab" data-tab="tools">Tools</button>
+    </div>
+    <div class="sheet-body">
+      <canvas id="editWave" class="editwave" aria-hidden="true"></canvas>
+      <div data-pane="pad">
+        <div class="form">
+          <label>Name <input id="pName" maxlength="24"></label>
+          <label>Play mode <select id="pMode"><option value="oneshot">One-shot (plays fully)</option><option value="gate">Note-on (plays while held)</option><option value="loop">Loop (repeats while held)</option></select></label>
+          <label>Mute group <select id="pGroup"><option value="0">Off</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option></select></label>
+          <label>Polyphony <select id="pPoly"><option value="poly">Poly (notes overlap)</option><option value="mono">Mono (new hit cuts old)</option></select></label>
+        </div>
+        <p class="note">Pads in the same mute group cut each other off (classic open/closed hi-hat). Use the knob pages for tune, filter, envelope, pan and FX sends. In the sequencer, Note-on and Loop pads hold until that pad's next hit.</p>
+      </div>
+      <div data-pane="chop" hidden>
+        <div class="form">
+          <label>Method <select id="chopMode"><option value="equal">Equal slices</option><option value="transient">Detect hits (transients)</option></select></label>
+          <label id="chopNWrap">Slices <select id="chopN"><option>2</option><option selected>4</option><option>8</option><option>16</option></select></label>
+          <label id="chopSensWrap" hidden>Sensitivity <input type="range" id="chopSens" min="0" max="100" value="55"></label>
+          <label>Spread to bank <select id="chopBank"><option value="0">A</option><option value="1" selected>B</option><option value="2">C</option><option value="3">D</option></select></label>
+          <label>Starting at pad <select id="chopStart"></select></label>
+          <label class="check"><input type="checkbox" id="chopPat" checked> Also build a pattern that replays the slices in order</label>
+        </div>
+        <p class="note" id="chopInfo"></p>
+        <button class="hw orange wide" id="chopGo">Chop &amp; Spread to Pads</button>
+      </div>
+      <div data-pane="warp" hidden>
+        <p class="note" id="warpInfo"></p>
+        <div class="warprow"><span>Fit loop to</span><select id="wBars"><option value="0.25">1 beat</option><option value="0.5">2 beats</option><option value="1" selected>1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option><option value="8">8 bars</option></select><span>at project tempo</span><button class="mini blue" data-warp="bars">Apply</button></div>
+        <div class="warprow"><span>Change tempo from</span><input id="wFrom" type="number" min="40" max="240" value="90"><span>BPM → project BPM</span><button class="mini blue" data-warp="bpm">Apply</button></div>
+        <div class="warprow"><span>Stretch length to</span><input id="wPct" type="number" min="25" max="400" value="100"><span>%</span><button class="mini blue" data-warp="pct">Apply</button></div>
+        <div class="warprow"><span>Pitch shift (keep length)</span><input id="wSemi" type="number" min="-12" max="12" value="0"><span>semitones</span><button class="mini blue" data-warp="pitch">Apply</button></div>
+        <p class="note">Warp processes the trimmed region into a new sample (undo with Ctrl/Cmd+Z). To change pitch <i>and</i> speed together, use the Tune knob instead.</p>
+      </div>
+      <div data-pane="tools" hidden>
+        <div class="toolgrid">
+          <button class="mini" data-tool="normalize">Normalize</button>
+          <button class="mini" data-tool="crop">Crop to trim</button>
+          <button class="mini" data-tool="fade">Fade edges</button>
+          <button class="mini" data-tool="reverse">Reverse sample</button>
+          <button class="mini" data-tool="dupe">Copy to next empty pad</button>
+          <button class="mini" data-tool="clear">Clear pad</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MIXER -->
+<div class="modal" id="mixerModal" hidden>
+  <div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="mixTitle">
+    <div class="sheet-head"><h2 id="mixTitle">Mixer · FX</h2><button class="x" data-close aria-label="Close">✕</button></div>
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-tab="ch">Channels</button>
+      <button class="tab" data-tab="fx">Master FX</button>
+    </div>
+    <div class="sheet-body">
+      <div data-pane="ch">
+        <div class="banks small" id="mixBanks"><button class="mini" data-b="0">A</button><button class="mini" data-b="1">B</button><button class="mini" data-b="2">C</button><button class="mini" data-b="3">D</button></div>
+        <div class="strips" id="mixStrips"></div>
+      </div>
+      <div data-pane="fx" hidden>
+        <div class="fxgrid" id="fxGrid"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SETUP -->
+<div class="modal" id="settingsModal" hidden>
+  <div class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="sheet-head"><h2 id="setTitle">Hardware · Setup</h2><button class="x" data-close aria-label="Close">✕</button></div>
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-tab="midi">MIDI</button>
+      <button class="tab" data-tab="ctl">Controls</button>
+      <button class="tab" data-tab="audio">Audio I/O</button>
+      <button class="tab" data-tab="phone">Phone</button>
+      <button class="tab" data-tab="gen">General</button>
+    </div>
+    <div class="sheet-body">
+      <div data-pane="midi">
+        <p class="note" id="midiStatus">Connect a USB pad controller, keyboard or groovebox, then press Enable MIDI. Works in Chrome, Edge and Opera on a computer.</p>
+        <button class="mini blue" id="midiEnable">Enable MIDI</button>
+        <div class="form" id="midiForm" hidden>
+          <label>Input <select id="midiIn"></select></label>
+          <label>Output (notes to a synth/sampler) <select id="midiOut"></select></label>
+          <label>Output channel <select id="midiCh"></select></label>
+          <label>Clock <select id="midiClock"><option value="internal">Internal (no clock)</option><option value="send">Send clock to output</option><option value="follow">Follow incoming clock</option></select></label>
+          <label>Light controller pads via <select id="ledOut"></select></label>
+        </div>
+        <div class="grp">Map your controller</div>
+        <p class="note">Press <b>Learn pads</b>, then hit your controller's pads 1→16 in order (pad 1 = bottom-left). <b>Learn knobs</b> listens for the three knobs/faders you want as K1–K3. To map a single pad, select it and press <b>Map Key/MIDI</b>.</p>
+        <div class="row" style="max-width:520px"><button class="mini blue" id="padLearn">Learn pads 1→16</button><button class="mini blue" id="knobLearn">Learn knobs K1–K3</button><button class="mini" id="btnResetMidi">Reset pad notes</button></div>
+        <p class="note chipline" id="padLearnInfo"></p>
+        <div class="mpcbox">
+          <h3>Akai MPC Sample</h3>
+          <ol class="note">
+            <li>On the MPC Sample hold <b>SHIFT</b> and press <b>PAD 8 (MIDI CONFIG)</b>. Set <b>MIDI Port → USB</b> and <b>Pad MIDI Out → Always</b>.</li>
+            <li>Connect it to this computer with the USB-C cable, then press <b>Enable MIDI</b> above.</li>
+            <li>Press <b>Learn pads 1→16</b> and hit its pads in order. Akai doesn't publish the pad note numbers, so learning reads them straight from your unit.</li>
+            <li>Tempo sync: set the MPC's <b>MIDI Sync Out → MIDI Clock</b> and choose <b>Clock → Follow</b> here. To make the MPC follow BeatPad instead, set <b>MIDI Sync In → MIDI Clock</b> on the MPC and <b>Clock → Send</b> here, with Output set to the MPC.</li>
+            <li>Optional: if your firmware sends knob or button MIDI, use <b>Learn knobs</b> or the <b>Controls</b> tab to assign them.</li>
+          </ol>
+          <p class="note">Settings names come from Akai's <a href="https://www.akaipro.com/guides/mpc-sample/midi_configuration.htm" target="_blank" rel="noopener">MPC Sample MIDI Configuration guide</a>.</p>
+        </div>
+      </div>
+      <div data-pane="ctl" hidden>
+        <p class="note">Assign any keyboard key, MIDI pad/knob/button, USB or Bluetooth <b>foot pedal</b> (most act as a key, a MIDI CC or a gamepad button) or <b>game controller</b> to any control. Press <b>Learn</b>, then press or turn the thing you want. Knobs on endless encoders: switch the chip to <b>REL</b>.</p>
+        <div class="gpbox"><span id="gpStatus" class="note"></span><button class="mini" id="gpDefaults">Load gamepad layout</button></div>
+        <p class="note small">Gamepad layout: A B X Y + bumpers + triggers + d-pad = pads 1–12 (triggers are velocity-sensitive), stick clicks = pads 13–14, Start = play/stop, Back/Select = Seq Record, left stick = K1/K2, right stick = K3.</p>
+        <div id="bindList" class="bindlist"></div>
+        <button class="mini" id="bindsClear">Clear all assignments</button>
+      </div>
+      <div data-pane="audio" hidden>
+        <div class="form">
+          <label>Record from <select id="aIn"></select></label>
+          <label>Channels <select id="aChan"><option value="stereo">Stereo</option><option value="mono">Mono (mix L+R)</option><option value="left">Left / input 1 only</option><option value="right">Right / input 2 only</option></select></label>
+          <label>Play through <select id="aOut"></select></label>
+        </div>
+        <p class="note small" id="aOutNote"></p>
+        <div class="row" style="max-width:520px"><button class="mini blue" id="aAllow">Allow access to list devices</button><button class="mini" id="aTest">Test input level</button></div>
+        <div class="fxrow wide"><span>Input gain</span><input type="range" id="aGain" min="0" max="400" step="5"><span class="chip" id="aGainV"></span></div>
+        <div class="lvl" aria-hidden="true"><i id="aLevel"></i></div>
+        <label class="check"><input type="checkbox" id="aMon"> Monitor input through speakers/headphones (use headphones to avoid feedback)</label>
+        <label class="check"><input type="checkbox" id="aThresh"> Sample Record waits for sound (starts when the input passes the threshold)</label>
+        <div class="fxrow wide"><span>Threshold</span><input type="range" id="aThr" min="-60" max="-6" step="1"><span class="chip" id="aThrV"></span></div>
+        <label class="check"><input type="checkbox" id="aAuto"> Stop automatically after 1.5 s of silence</label>
+        <p class="note small" id="aLat"></p>
+        <p class="note small">Device names appear after you allow input access once. Turntables, mixers and interfaces show up here as inputs. Browsers apply no echo cancellation or auto-gain to BeatPad recordings.</p>
+      </div>
+      <div data-pane="phone" hidden>
+        <p class="note">Turn your phone into a wireless 16-pad controller for this BeatPad. It connects directly between devices (WebRTC), and a free public pairing service introduces them. Works across Wi-Fi or mobile data; on the same Wi-Fi, latency is usually lowest.</p>
+        <div class="row" style="max-width:420px"><button class="mini blue" id="rmStart">Start phone remote</button><button class="mini" id="rmStop" hidden>Stop</button></div>
+        <p class="note" id="rmStatus">Phone remote is off.</p>
+        <div id="rmInfo" hidden>
+          <div class="qrwrap"><div id="rmQR" class="qr" aria-label="QR code for the phone remote"></div>
+            <div><p class="note">Scan with your phone camera, or open this link on the phone:</p><p class="note"><a id="rmLink" target="_blank" rel="noopener"></a></p>
+            <p class="note">Pairing code: <b id="rmCode" class="chip"></b></p><button class="mini" id="rmCopy">Copy link</button></div></div>
+        </div>
+      </div>
+      <div data-pane="gen" hidden>
+        <div class="grp">Keyboard</div>
+        <div class="row" style="max-width:420px"><button class="mini" id="btnResetKeys">Reset pad keys</button></div>
+        <div class="grp">Display</div>
+        <label class="check"><input type="checkbox" id="hcToggle"> High-contrast mode</label>
+        <div class="grp">Project</div>
+        <p class="note" id="storageInfo">Your project autosaves in this browser.</p>
+        <button class="mini" id="btnNew">New project</button>
+        <div class="grp">Keyboard shortcuts</div>
+        <table class="keys">
+          <tr><td>Space</td><td>Play / Stop</td></tr>
+          <tr><td>Ctrl/⌘ + Z</td><td>Undo</td></tr>
+          <tr><td>Ctrl/⌘ + Shift + Z, Ctrl + Y</td><td>Redo</td></tr>
+          <tr><td>Shift + 1–4</td><td>Bank A–D</td></tr>
+          <tr><td>[ and ]</td><td>Previous / next pattern</td></tr>
+          <tr><td>N · M · L · T</td><td>Note repeat · Metronome · Full level · Tap tempo</td></tr>
+          <tr><td>Tab / Enter</td><td>Move focus / activate control (knobs: arrow keys)</td></tr>
+          <tr><td>Esc</td><td>Close panel / cancel learning or mapping</td></tr>
+        </table>
+        <p class="note">Your own assignments (Controls tab) win over these, and pad keys win over shortcuts.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="splash">
+  <h2 class="splash-logo">BEAT<b>PAD</b></h2>
+  <p id="splashMsg">Building drum kits…</p>
+  <button class="power" id="power" disabled>POWER<br>ON</button>
+</div>
+
+<div id="tour" hidden>
+  <div id="tourHole"></div>
+  <div id="tourCard" role="dialog" aria-live="polite" aria-labelledby="tourTitle">
+    <div class="step" id="tourStep"></div>
+    <h4 id="tourTitle"></h4>
+    <p id="tourBody"></p>
+    <div id="tourTry"></div>
+    <div class="tour-nav">
+      <button id="tourSkip">Skip tour</button><span class="sp"></span>
+      <button id="tourBack">Back</button><button id="tourNext">Next</button>
+    </div>
+  </div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="js/dsp.js"></script>
+<script src="js/codec.js"></script>
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
