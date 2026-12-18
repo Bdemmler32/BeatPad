@@ -72,6 +72,11 @@ An MPC-style sampler and beat maker that runs entirely in the browser. It needs 
 - High-contrast mode.
 - A guided onboarding tour (Help).
 
+### Workstation
+- **Power switch** (top right): BeatPad opens powered off, dimmed and blurred, with the switch glowing. Flip it, tap the unit or press Enter to start. Switching off stops playback and pauses the audio engine.
+- **Full-width layout:** on wide screens (1500 px and up) the display and sequencer sit beside the pads, so everything fits on a 1080p screen.
+- **Organize Workstation:** press **Organize** and drag any of the 10 modules (Display, Sample, Pad Controls, Master, Knobs & Pads, Tempo, Pattern, Sequence, Export, Sequencer) into the left, center, right or wide columns, or the full-width top and bottom rows. It works with mouse or touch. Layouts are saved per screen size, and **Reset layout** restores the defaults.
+
 ## Run it on GitHub Pages
 
 1. Create a repository and upload **everything in this folder**, keeping the subfolders.

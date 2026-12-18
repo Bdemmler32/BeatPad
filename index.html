@@ -15,9 +15,8 @@
 <a class="skip" href="#pads">Skip to pads</a>
 <div class="wrap">
  <div class="unit">
-  <main class="chassis" id="chassis">
+  <main class="chassis off" id="chassis">
    <i class="screw tl"></i><i class="screw tr"></i><i class="screw bl"></i><i class="screw br"></i>
-
    <header class="plate">
      <div class="brand"><h1 class="logo">BEAT<b>PAD</b></h1><span class="model">SP-16</span><span class="tag">Sampling Workstation</span></div>
      <nav class="utils" aria-label="Project">
@@ -29,10 +28,22 @@
        <button class="hw sm" id="btnSave">Save</button>
        <button class="hw sm" id="btnOpen">Open</button>
        <button class="hw sm" id="btnTour" title="Replay the tour">Help</button>
+       <button class="hw sm" id="btnOrganize" aria-pressed="false" title="Drag modules to rearrange the workstation">Organize</button>
      </nav>
+     <div class="pwr-wrap">
+       <span class="pwr-lbl">POWER</span>
+       <button class="pwr" id="power" role="switch" aria-checked="false" aria-label="Power" disabled><span class="pwr-rocker"><i class="pwr-led"></i></span></button>
+     </div>
    </header>
-
-   <div class="strip">
+   <div class="orgbar" id="orgBar" hidden>
+     <span><b>Organize Workstation</b> — drag any module into a column. Layout is saved for <span id="orgSize">this screen size</span>.</span>
+     <span class="sp"></span><button class="mini" id="orgReset">Reset layout</button><button class="mini blue" id="orgDone">Done</button>
+   </div>
+   <div class="ws-wrap">
+     <div class="workspace" id="workspace"><div class="zone" data-zone="top"></div><div class="zone" data-zone="left"></div><div class="zone" data-zone="center"></div><div class="zone" data-zone="right"></div><div class="zone" data-zone="wide"></div><div class="zone" data-zone="bottom"></div></div>
+     <div class="mod-store" id="modStore" hidden>
+<div class="module" data-mod="display" data-title="Display">
+<div class="strip">
      <div class="status" aria-hidden="true">
        <div class="sled pwr"><i></i>Power</div>
        <div class="sled play"><i></i>Play</div>
@@ -49,10 +60,9 @@
      </div>
      <div class="meterbox" aria-hidden="true"><canvas id="meter" width="28" height="120"></canvas><div class="mlab">L R</div></div>
    </div>
-
-   <div class="main">
-     <div class="left">
-       <section class="sect" aria-label="Sample">
+</div>
+<div class="module" data-mod="sample" data-title="Sample">
+<section class="sect" aria-label="Sample">
          <div class="st">Sample</div>
          <div class="btn-grid">
            <button class="hw rec" id="btnRecSample">Sample<br>Record</button>
@@ -63,7 +73,9 @@
            <button class="hw blue" id="btnReverse" aria-pressed="false">Reverse</button>
          </div>
        </section>
-       <section class="sect" id="padCtl" aria-label="Pad controls">
+</div>
+<div class="module" data-mod="padctl" data-title="Pad Controls">
+<section class="sect" id="padCtl" aria-label="Pad controls">
          <div class="st">Pads</div>
          <div class="banks" id="banks" role="group" aria-label="Pad bank">
            <button class="hw sm blue bank" data-b="0">A</button><button class="hw sm blue bank" data-b="1">B</button><button class="hw sm blue bank" data-b="2">C</button><button class="hw sm blue bank" data-b="3">D</button>
@@ -77,15 +89,16 @@
            <option value="0.25" selected>1/16</option><option value="0.1666667">1/16 T</option><option value="0.125">1/32</option><option value="0.0833333">1/32 T</option>
          </select>
        </section>
-       <section class="sect fader-wrap" aria-label="Master volume">
+</div>
+<div class="module" data-mod="master" data-title="Master">
+<section class="sect fader-wrap" aria-label="Master volume">
          <div class="st" style="align-self:stretch">Master</div>
          <div class="fslot"><input type="range" class="hfader" id="fader" min="0" max="100" value="80" aria-label="Master volume"></div>
          <div id="faderVal" class="chip">80</div>
        </section>
-     </div>
-
-     <div class="center">
-       <div class="knobs" id="knobs">
+</div>
+<div class="module" data-mod="pads" data-title="Knobs & Pads">
+<div class="knobs" id="knobs">
          <button class="hw sm kpage" id="btnKPage" aria-label="Knob page"><span>Page</span><b id="kPageLbl">1/3</b></button>
          <div class="knob" id="k1"><div class="ring"><div class="dial"></div></div><div class="kl"></div><div class="kv"></div></div>
          <div class="knob" id="k2"><div class="ring"><div class="dial"></div></div><div class="kl"></div><div class="kv"></div></div>
@@ -93,10 +106,9 @@
        </div>
        <div class="pads" id="pads" role="group" aria-label="Pads"></div>
        <div class="padlegend"><span id="bankLbl">BANK A</span><span>TAP CENTER = LOUDER</span></div>
-     </div>
-
-     <div class="right">
-       <section class="sect" id="transportMain" aria-label="Transport">
+</div>
+<div class="module" data-mod="tempo" data-title="Tempo">
+<section class="sect" id="transportMain" aria-label="Transport">
          <div class="st">Tempo</div>
          <div class="bpmbox">
            <button class="hw sq" id="bpmDown" aria-label="Slower">−</button>
@@ -108,7 +120,9 @@
            <button class="hw go" id="btnPlay" aria-pressed="false">▶ Play</button>
          </div>
        </section>
-       <section class="sect" id="patternBox" aria-label="Pattern">
+</div>
+<div class="module" data-mod="pattern" data-title="Pattern">
+<section class="sect" id="patternBox" aria-label="Pattern">
          <div class="st">Pattern</div>
          <div class="patrow">
            <button class="hw sq" id="patPrev" aria-label="Previous pattern">◀</button>
@@ -120,7 +134,9 @@
            <button class="hw blue" id="btnSong" aria-pressed="false">Song<br>Mode</button>
          </div>
        </section>
-       <section class="sect" aria-label="Sequence">
+</div>
+<div class="module" data-mod="sequence" data-title="Sequence">
+<section class="sect" aria-label="Sequence">
          <div class="st">Sequence</div>
          <div class="row">
            <button class="hw rec" id="btnSeqRec" aria-pressed="false">Seq<br>Record</button>
@@ -135,7 +151,9 @@
            </div>
          </div>
        </section>
-       <section class="sect" id="exportBox" aria-label="Export">
+</div>
+<div class="module" data-mod="export" data-title="Export">
+<section class="sect" id="exportBox" aria-label="Export">
          <div class="st">Export</div>
          <div class="row">
            <select id="exportWhat" class="lcdsel" aria-label="Export type">
@@ -150,10 +168,9 @@
            <button class="hw rec" id="btnTake" aria-pressed="false">Rec<br>Take</button>
          </div>
        </section>
-     </div>
-   </div>
-
-   <section class="seq" id="seq" aria-label="Sequencer">
+</div>
+<div class="module" data-mod="seq" data-title="Sequencer">
+<section class="seq" id="seq" aria-label="Sequencer">
      <div class="seq-head">
        <div class="seqtabs" role="tablist">
          <button class="stab on" id="tabPattern" role="tab" aria-selected="true">Pattern</button>
@@ -187,6 +204,18 @@
        </div>
      </div>
    </section>
+</div>
+     </div>
+     <div class="off-veil" id="offVeil">
+       <div class="off-card">
+         <div class="off-logo">BEAT<b>PAD</b> <span class="model">SP-16</span></div>
+         <div class="off-msg" id="powerMsg">Loading kits…</div>
+         <div class="boot-bar"><i id="bootBar"></i></div>
+         <div class="off-hint" id="offHint">Flip the power switch (top right) or tap here</div>
+         <p class="off-ios" id="bootHint" hidden>No sound on iPhone or iPad? Turn up the volume and switch off Silent mode.</p>
+       </div>
+     </div>
+   </div>
   </main>
  </div>
  <footer class="foot">BeatPad SP-16 · 64-pad web sampler · works offline once loaded</footer>
@@ -401,12 +430,6 @@
       </div>
     </div>
   </div>
-</div>
-
-<div id="splash">
-  <h2 class="splash-logo">BEAT<b>PAD</b></h2>
-  <p id="splashMsg">Building drum kits…</p>
-  <button class="power" id="power" disabled>POWER<br>ON</button>
 </div>
 
 <div id="tour" hidden>

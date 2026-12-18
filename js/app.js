@@ -159,8 +159,9 @@ async function deserializeV1(d) {
    AUDIO ENGINE
    ========================================================= */
 let ctx = null, G = null, analyser = null, recDest = null;
-let irCache = {size: null, buf: null};
-function irBuffer() { if (irCache.size !== S.fx.revSize) irCache = {size: S.fx.revSize, buf: DSP.makeIR(S.fx.revSize)}; return irCache.buf; }
+const irCache = {};
+/* The reverb impulse must match the context's sample rate (44.1 kHz offline, often 48 kHz live), or ConvolverNode throws. */
+function irBuffer(sr) { const k = S.fx.revSize + '@' + sr; if (!irCache[k]) { for (const x in irCache) if (x.endsWith('@' + sr)) delete irCache[x]; irCache[k] = DSP.makeIR(S.fx.revSize, sr); } return irCache[k]; }
 function driveCurve(a) { const k = 1 + a * 24, n = 4096, c = new Float32Array(n), t = Math.tanh(k); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.tanh(k * x) / t; } return c; }
 function crushCurve(bits) { const steps = Math.pow(2, bits - 1), n = 65536, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.round(x * steps) / steps; } return c; }
 const masterLevel = () => Math.pow(S.master / 100, 1.5);
@@ -168,7 +169,7 @@ const dlyTime = () => clamp(S.fx.dlyDiv * 60 / S.bpm, .01, 3.9);
 function buildGraph(c) {
   const g = {c};
   g.input = c.createGain(); g.revIn = c.createGain(); g.dlyIn = c.createGain(); g.mix = c.createGain();
-  g.conv = c.createConvolver(); g.conv.buffer = irBuffer(); g.revRet = c.createGain();
+  g.conv = c.createConvolver(); g.conv.buffer = irBuffer(c.sampleRate); g.revRet = c.createGain();
   g.revIn.connect(g.conv); g.conv.connect(g.revRet); g.revRet.connect(g.mix);
   g.delay = c.createDelay(4); g.fb = c.createGain(); g.tone = c.createBiquadFilter(); g.tone.type = 'lowpass'; g.dlyRet = c.createGain();
   g.dlyIn.connect(g.delay); g.delay.connect(g.tone); g.tone.connect(g.fb); g.fb.connect(g.delay); g.tone.connect(g.dlyRet); g.dlyRet.connect(g.mix);
@@ -191,20 +192,30 @@ function applyFx(g) {
   g.drive.curve = f.drive > 0 ? driveCurve(f.drive) : null;
   g.crush.curve = f.bits < 16 ? crushCurve(f.bits) : null;
   g.master.gain.value = masterLevel();
-  if (g.conv.buffer !== irBuffer()) { // swap convolver for a new room size
-    const nc = g.c.createConvolver(); nc.buffer = irBuffer();
+  if (g.conv.buffer !== irBuffer(g.c.sampleRate)) { // swap convolver for a new room size
+    const nc = g.c.createConvolver(); nc.buffer = irBuffer(g.c.sampleRate);
     try { g.revIn.disconnect(g.conv); g.conv.disconnect(); } catch (_) {}
     g.revIn.connect(nc); nc.connect(g.revRet); g.conv = nc;
   }
 }
 function initAudio() {
   if (ctx) return;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {} // iPhone: play even with the Silent switch on
   ctx = new (window.AudioContext || window.webkitAudioContext)({latencyHint: 'interactive'});
-  G = buildGraph(ctx);
+  try { G = buildGraph(ctx); }
+  catch (e) {
+    console.error(e); const fx = S.fx; S.fx = defaultFx(); S.fx.revRet = 0;
+    try { G = buildGraph(ctx); } catch (e2) { S.fx = fx; showAudioError(e2); throw e2; }
+    S.fx = fx; toast('Effects were reset to fix an audio problem');
+  }
   analyser = ctx.createAnalyser(); analyser.fftSize = 1024; G.master.connect(analyser);
   if (ctx.createMediaStreamDestination) { recDest = ctx.createMediaStreamDestination(); G.master.connect(recDest); }
   if (AIO.outId && ctx.setSinkId) ctx.setSinkId(AIO.outId).catch(() => {});
   setInterval(clockLoop, 25);
+}
+function showAudioError(e) {
+  setStatus('AUDIO ENGINE FAILED — ' + (e && e.message ? e.message : e), true);
+  toast("Audio couldn't start in this browser. Try reloading, or another browser.");
 }
 const decode = ab => { initAudio(); return new Promise((res, rej) => ctx.decodeAudioData(ab, res, rej)); };
 const revCache = new WeakMap();
@@ -374,7 +385,7 @@ function tapTempo() {
    PAD INPUT
    ========================================================= */
 function padDown(i, vel) {
-  if (!ctx) return;
+  if (!ctx || !G || !powered) return;
   if (ctx.state === 'suspended') ctx.resume();
   if (S.full) vel = 1;
   select(i); flashPad(i, vel); tour.notify('hit');
@@ -1161,6 +1172,7 @@ let mapping = false;
 function setMapping(on) { mapping = on; setOn($('#btnMapKey'), on); setStatus(on ? `MAP: press a key or hit a MIDI pad for PAD ${(S.sel % 16) + 1} (Esc cancels)` : '', on); }
 const SHORTCUT_CODES = new Set(['Space']);
 document.addEventListener('keydown', e => {
+  if (!powered) { if ((e.code === 'Enter' || e.code === 'Space') && !$('#power').disabled && !(e.target.matches && e.target.matches('input,select,textarea'))) { e.preventDefault(); powerOn(); } return; }
   const t = e.target;
   const typing = t.matches && t.matches('input:not([type=range]):not([type=checkbox]),textarea,select');
   if (IO.learning && !typing) {
@@ -1560,6 +1572,8 @@ function remoteHit(i, v) { if (!RM.conns.size) return; RM.conns.forEach(c => { t
    ========================================================= */
 const TOUR = [
   {t: null, title: 'Welcome to BeatPad SP-16 👋', body: 'A sampling workstation inspired by hardware MPCs. This tour takes about two minutes. Use Next or the → key; you can skip any time and replay it from Help.'},
+  {t: '.pwr-wrap', title: 'Power switch', body: 'Flip this to turn the workstation on or off. Off stops playback, silences the audio engine and dims the unit — your work stays exactly where it is.'},
+  {t: '#btnOrganize', title: 'Organize Workstation', body: 'Rearrange the workstation your way: press Organize, then drag any module (pads, display, sequencer, transport…) into another column. Layouts are saved separately for wide and standard screens; Reset puts them back.'},
   {t: '#pads', title: 'Velocity-sensitive pads', body: 'Tap a pad, or press its key. Hits near the center are louder, edges are softer; MIDI controllers send real velocity. Pads also light up when the sequencer plays them.', wait: 'hit', tryText: '👉 Try it: hit any pad'},
   {t: '#padCtl', title: 'Banks, Full Level & Note Repeat', body: 'Four banks (A–D) give you 64 pads — switch with these buttons or Shift+1–4. Full Level makes every hit max volume. Note Repeat retriggers a held pad at the chosen rate — perfect for hi-hat rolls.'},
   {t: '#btnMapKey', title: 'Map keys and MIDI', body: 'Select a pad, press Map Key/MIDI, then press any keyboard key — or hit a pad on a MIDI controller. Mappings follow the pad position across all banks.'},
@@ -1745,7 +1759,7 @@ async function loadDefaults() {
   song = [{pat: 0, reps: 2}, {pat: 1, reps: 2}];
   keyMap = defaultKeys(); midiMap = defaultMidi(); S.bpm = 90; S.swing = .08; S.fx = defaultFx(); S.songMode = false; S.pat = 0; S.bank = 0; S.sel = 0;
   for (let b = 0; b < 4; b++) {
-    $('#splashMsg').textContent = `Building drum kits… ${b + 1}/4`;
+    bootProgress(`Synthesizing ${DSP.KITS[b]} kit…`, (b + .5) / 4);
     const kit = await getKit(DSP.KITS[b]);
     kit.forEach((s, k) => { const p = newPad(); p.buffer = s.buffer; p.name = s.name; p.group = s.group; pads[b * 16 + k] = p; });
   }
@@ -1756,28 +1770,139 @@ async function loadDefaults() {
   resizePattern(patterns[1], 1);
   put(1, 0, [0, 7, 9, 10]); put(1, 1, [4, 12]); put(1, 2, [0, 2, 4, 6, 8, 10, 12, 14], .7); put(1, 4, [12]); put(1, 12, [0, 9]); put(1, 13, [0], .8); put(1, 7, [0], .6);
 }
+function bootProgress(msg, f) { $('#powerMsg').textContent = msg; $('#bootBar').style.width = Math.round(f * 100) + '%'; }
+
+/* =========================================================
+   WORKSPACE LAYOUT — movable modules ("Organize Workstation")
+   ========================================================= */
+const ZONES = ['top', 'left', 'center', 'right', 'wide', 'bottom'];
+const MODS = ['display', 'sample', 'padctl', 'master', 'pads', 'tempo', 'pattern', 'sequence', 'export', 'seq'];
+const DEFAULT_LAYOUT = {
+  wide: {top: [], left: ['sample', 'padctl', 'master'], center: ['pads'], right: ['tempo', 'pattern', 'sequence', 'export'], wide: ['display', 'seq'], bottom: []},
+  std: {top: ['display'], left: ['sample', 'padctl', 'master'], center: ['pads'], right: ['tempo', 'pattern', 'sequence', 'export'], wide: ['seq'], bottom: []},
+};
+const layoutKey = () => innerWidth >= 1500 ? 'wide' : 'std';
+let curLayout = null, organizing = false;
+const modEl = id => document.querySelector(`.module[data-mod="${id}"]`);
+const zoneEl = z => document.querySelector(`.zone[data-zone="${z}"]`);
+function readLayout(k) {
+  let l = null; try { l = JSON.parse(lsGet('layout.' + k) || 'null'); } catch (_) {}
+  const def = DEFAULT_LAYOUT[k], out = {}, seen = new Set();
+  ZONES.forEach(z => { out[z] = (l && Array.isArray(l[z]) ? l[z] : def[z]).filter(id => MODS.includes(id) && !seen.has(id) && seen.add(id)); });
+  MODS.forEach(id => { if (!seen.has(id)) { const z = ZONES.find(zz => def[zz].includes(id)); out[z].push(id); seen.add(id); } }); // modules added in a later version
+  return out;
+}
+function applyLayout(force) {
+  const k = layoutKey(); if (k === curLayout && !force) return;
+  curLayout = k; const l = readLayout(k);
+  ZONES.forEach(z => l[z].forEach(id => zoneEl(z).appendChild(modEl(id))));
+  $('#orgSize').textContent = k === 'wide' ? 'wide screens (1500 px and up)' : 'standard screens';
+  requestAnimationFrame(() => { drawWave(); tour.place(); });
+}
+function saveLayout() {
+  const l = {}; ZONES.forEach(z => { l[z] = [...zoneEl(z).querySelectorAll(':scope > .module')].map(m => m.dataset.mod); });
+  lsSet('layout.' + curLayout, JSON.stringify(l));
+}
+function setOrganize(on) {
+  organizing = on; $('#chassis').classList.toggle('organizing', on); $('#orgBar').hidden = !on; setOn($('#btnOrganize'), on);
+  if (on) { if (tour.active) tour.end(); setStatus('ORGANIZE: drag modules into any column', true); } else setStatus('');
+}
+(function moduleDrag() {
+  const ws = $('#workspace'); let d = null;
+  const zoneAt = (x, y) => ZONES.map(zoneEl).find(z => { const r = z.getBoundingClientRect(); return r.width && x >= r.left - 12 && x <= r.right + 12 && y >= r.top - 12 && y <= r.bottom + 12; });
+  ws.addEventListener('pointerdown', e => {
+    if (!organizing || e.button > 0) return;
+    const m = e.target.closest('.module'); if (!m) return;
+    e.preventDefault();
+    const r = m.getBoundingClientRect(), gw = Math.min(r.width, 420), gh_ = Math.min(r.height, 160);
+    const ph = el('div', 'placeholder'); ph.style.height = Math.min(r.height, 260) + 'px';
+    const gh = el('div', 'drag-ghost', m.dataset.title); gh.style.width = gw + 'px'; gh.style.height = gh_ + 'px';
+    document.body.appendChild(gh);
+    const home = {p: m.parentNode, n: m.nextSibling};
+    m.after(ph); m.classList.add('dragging'); document.body.classList.add('dragging-mod');
+    d = {m, ph, gh, home, ox: Math.min(e.clientX - r.left, gw - 20), oy: Math.min(e.clientY - r.top, gh_ - 20), over: null};
+    ws.setPointerCapture(e.pointerId); move(e);
+  });
+  function move(e) {
+    if (!d) return;
+    d.gh.style.left = (e.clientX - d.ox) + 'px'; d.gh.style.top = (e.clientY - d.oy) + 'px';
+    const z = zoneAt(e.clientX, e.clientY);
+    if (d.over && d.over !== z) { d.over.classList.remove('over'); d.over = null; }
+    if (z) {
+      z.classList.add('over'); d.over = z;
+      const mods = [...z.querySelectorAll(':scope > .module:not(.dragging)')];
+      const before = mods.find(mm => { const r = mm.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+      if (before) { if (d.ph.nextSibling !== before) z.insertBefore(d.ph, before); } else if (z.lastElementChild !== d.ph) z.appendChild(d.ph);
+    }
+    if (e.clientY < 50) scrollBy(0, -14); else if (e.clientY > innerHeight - 50) scrollBy(0, 14);
+  }
+  function end(cancel) {
+    if (!d) return;
+    if (cancel) { d.ph.remove(); d.home.p.insertBefore(d.m, d.home.n); } else d.ph.replaceWith(d.m);
+    d.m.classList.remove('dragging'); d.gh.remove(); if (d.over) d.over.classList.remove('over');
+    document.body.classList.remove('dragging-mod');
+    const title = d.m.dataset.title; d = null;
+    if (!cancel) { saveLayout(); setStatus(`MOVED ${title.toUpperCase()}`, true); }
+    requestAnimationFrame(() => drawWave());
+  }
+  ws.addEventListener('pointermove', move);
+  ws.addEventListener('pointerup', () => end(false));
+  ws.addEventListener('pointercancel', () => end(true));
+  addEventListener('keydown', e => { if (d && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); end(true); } }, true);
+})();
+$('#btnOrganize').onclick = () => setOrganize(!organizing);
+$('#orgDone').onclick = () => setOrganize(false);
+$('#orgReset').onclick = () => { lsSet('layout.' + curLayout, ''); applyLayout(true); toast('Layout reset'); };
+addEventListener('resize', () => applyLayout());
+if (window.ResizeObserver) new ResizeObserver(() => drawWave()).observe($('#wave'));
+
+/* =========================================================
+   POWER
+   ========================================================= */
+let powered = false, everPowered = false;
+function chime() {
+  try { const t = ctx.currentTime + .02; [523.25, 783.99].forEach((f, k) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(.0001, t + k * .09); g.gain.exponentialRampToValueAtTime(.16, t + k * .09 + .01); g.gain.exponentialRampToValueAtTime(.0001, t + k * .09 + .35); o.connect(g); g.connect(G.master); o.start(t + k * .09); o.stop(t + k * .09 + .4); }); } catch (_) {}
+}
+async function powerOn() {
+  if (powered || $('#power').disabled) return;
+  try { initAudio(); await ctx.resume(); } catch (e) { return; }
+  powered = true; $('#chassis').classList.remove('off'); $('#power').setAttribute('aria-checked', 'true');
+  chime(); setStatus('BEATPAD SP-16 · READY');
+  ORDER.forEach((slot, k) => setTimeout(() => flashPad(S.bank * 16 + slot, .7), 120 + ((3 - (k >> 2)) + (k % 4)) * 45));
+  requestAnimationFrame(() => drawWave());
+  if (!everPowered) { everPowered = true; if (!lsGet('tour')) setTimeout(() => tour.start(), 800); }
+}
+function powerOff() {
+  if (!powered) return;
+  stop(); if (micState !== 'idle') toggleMic(); if (takeRec) toggleTake(); [...held.keys()].forEach(padUp);
+  if (organizing) setOrganize(false); if (tour.active) tour.end();
+  const m = openModalEl(); if (m) closeModal(m);
+  powered = false; $('#chassis').classList.add('off'); $('#power').setAttribute('aria-checked', 'false');
+  $('#powerMsg').textContent = 'Powered off'; $('#bootBar').style.width = '0%';
+  setTimeout(() => { if (!powered && ctx) ctx.suspend(); }, 250);
+}
+$('#power').onclick = () => powered ? powerOff() : powerOn();
+$('#offVeil').addEventListener('click', powerOn);
 async function boot() {
+  applyLayout(true); bootProgress('Initializing…', .05);
+  if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) $('#bootHint').hidden = false;
   loadBinds();
   buildPads(); buildGrid(); meterLoop();
   if (lsGet('hc')) { document.body.classList.add('hc'); $('#hcToggle').checked = true; }
   S.midiIn = lsGet('midiIn') || 'all'; S.midiOut = lsGet('midiOut') || ''; { const mc = lsGet('midiCh'); S.midiCh = mc == null ? 9 : clamp(+mc || 0, 0, 15); } S.clock = lsGet('clock') || 'internal';
   $('#midiClock').value = S.clock; $('#midiCh').value = S.midiCh;
   let restored = false;
-  try { const d = await Store.get('project', 'autosave'); if (d) { $('#splashMsg').textContent = 'Restoring your last session…'; await deserialize(d); restored = true; } }
+  try { const d = await Store.get('project', 'autosave'); if (d) { bootProgress('Restoring your last session…', .5); await deserialize(d); restored = true; } }
   catch (e) { console.warn('restore failed', e); }
-  if (!restored) { try { await loadDefaults(); } catch (e) { console.error(e); $('#splashMsg').textContent = 'Could not build the drum kits — you can still load and record sounds.'; } }
+  if (!restored) { try { await loadDefaults(); } catch (e) { console.error(e); bootProgress('Kits unavailable — you can still load sounds', 1); } }
   refreshAll(); setSeqTab(false); setOn($('#btnFollow'), true);
-  $('#splashMsg').textContent = restored ? 'Welcome back — your last session is loaded.' : '64 pads, four kits, your keyboard and your sounds. Turn it on to start.';
-  $('#power').disabled = false; $('#power').focus();
+  bootProgress(restored ? 'Session restored · power is off' : 'Kits loaded · power is off', 1);
+  $('#power').disabled = false; $('#power').focus({preventScroll: true});
   if (lsGet('midi')) enableMidi(true);
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
-$('#power').onclick = () => {
-  initAudio(); ctx.resume();
-  $('#splash').hidden = true; drawWave();
-  if (!lsGet('tour')) setTimeout(() => tour.start(), 250);
-};
+
 document.addEventListener('visibilitychange', () => { if (document.hidden && saveTimer) { clearTimeout(saveTimer); autosave(); } });
-window.BeatPad = {get state() { return {S, pads, patterns, song, midiMap, IO, AIO, micState, inp: !!inp, remotes: RM.conns.size, remoteId: RM.id}; }, play, stop, padDown, padUp, setBank, setPattern, undo, redo, events, onMidi: e => onMidi(e), get isPlaying() { return isPlaying; }};
+window.BeatPad = {get state() { return {S, pads, patterns, song, midiMap, IO, AIO, micState, inp: !!inp, remotes: RM.conns.size, remoteId: RM.id}; }, play, stop, padDown, padUp, setBank, setPattern, undo, redo, events, onMidi: e => onMidi(e), get isPlaying() { return isPlaying; }, get audio() { return {ctx, G}; }, get powered() { return powered; }, powerOn, powerOff, applyLayout};
 boot();
 })();
