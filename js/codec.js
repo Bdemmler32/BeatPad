@@ -72,8 +72,8 @@ function smf(notes, bpm, ppq, name) {
   ev.push({t: 0, d: [0xff, 0x51, 0x03, (us >> 16) & 0xff, (us >> 8) & 0xff, us & 0xff]});
   ev.push({t: 0, d: [0xff, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08]});
   notes.forEach(n => {
-    ev.push({t: n.tick, o: 1, d: [0x99, n.note & 0x7f, clamp(Math.round(n.vel * 127), 1, 127)]});
-    ev.push({t: n.tick + n.dur, o: 0, d: [0x89, n.note & 0x7f, 0]});
+    ev.push({t: n.tick, o: 1, d: [0x90 | ((n.ch ?? 9) & 15), n.note & 0x7f, clamp(Math.round(n.vel * 127), 1, 127)]});
+    ev.push({t: n.tick + n.dur, o: 0, d: [0x80 | ((n.ch ?? 9) & 15), n.note & 0x7f, 0]});
   });
   ev.sort((a, b) => a.t - b.t || (a.o ?? -1) - (b.o ?? -1));
   const end = ev.length ? ev[ev.length - 1].t : 0;

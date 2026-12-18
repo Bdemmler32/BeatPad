@@ -1,8 +1,9 @@
 /* BeatPad SP-16 — application */
 (() => {
 'use strict';
-const $ = s => document.querySelector(s);
-const $$ = s => [...document.querySelectorAll(s)];
+let popDocs = () => [];
+const $ = s => { const r = document.querySelector(s); if (r) return r; for (const d of popDocs()) { const x = d.querySelector(s); if (x) return x; } return null; };
+const $$ = s => [...document.querySelectorAll(s), ...popDocs().flatMap(d => [...d.querySelectorAll(s)])];
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const LS = 'beatpad.v2';
@@ -33,7 +34,7 @@ function newPad() {
   return {name: '', buffer: null, vol: .85, pan: 0, tune: 0, filter: 1, reso: .7, start: 0, end: 1, reverse: false,
     attack: 0, decay: 0, mode: 'oneshot', group: 0, poly: 'poly', sRev: 0, sDly: 0, mute: false, solo: false};
 }
-const newPattern = (bars = 1) => ({bars, rows: {}});
+const newPattern = (bars = 1) => ({bars, rows: {}, notes: {}});
 const defaultFx = () => ({revSize: 2.2, revRet: .5, dlyDiv: .75, dlyFb: .35, dlyTone: .55, dlyRet: .45, drive: 0, bits: 16, eqLo: 0, eqMid: 0, eqHi: 0});
 
 let pads = Array.from({length: 64}, newPad);
@@ -41,9 +42,14 @@ let patterns = Array.from({length: 16}, () => newPattern(1));
 let song = [{pat: 0, reps: 4}];
 let keyMap = defaultKeys();
 let midiMap = defaultMidi();
+const newBank = () => ({type: 'drums', inst: 'syn:keys', key: 0, scale: 'minor', octave: 3, chords: 'off',
+  p: {vol: .8, pan: 0, tune: 0, filter: 1, reso: .7, attack: 0, decay: 0, sRev: .15, sDly: 0, mute: false, solo: false}});
+let banks = Array.from({length: 4}, newBank);
+const isInst = b => !!banks[b] && banks[b].type === 'inst';
+const chan = i => isInst(i >> 4) ? banks[i >> 4].p : pads[i];
 const S = {bpm: 90, swing: 0, metro: false, quant: true, full: false, nr: false, nrRate: .25, bank: 0, sel: 0, pat: 0,
   songMode: false, follow: true, barPage: 0, stepEdit: false, kpage: 0, master: 80, fx: defaultFx(),
-  midiIn: 'all', midiOut: '', midiCh: 9, clock: 'internal', mixBank: 0};
+  midiIn: 'all', midiOut: '', midiCh: 9, clock: 'internal', mixBank: 0, kbOct: 3};
 const userSounds = [];
 let recCount = 0;
 
@@ -57,10 +63,16 @@ function setNote(p, i, s, n) {
 function resizePattern(p, bars) {
   const old = patLen(p), len = bars * 16;
   for (const k in p.rows) { const r = p.rows[k], nr = Array(len).fill(0); for (let s = 0; s < len; s++) { const src = r[s % old]; nr[s] = src ? {...src} : 0; } p.rows[k] = nr; }
+  p.notes = p.notes || {};
+  for (const b in p.notes) {
+    const arr = p.notes[b];
+    if (len > old) { const extra = []; for (let k = 1; k * old < len; k++) arr.forEach(nt => { if (nt.s + k * old < len) extra.push({...nt, s: nt.s + k * old}); }); p.notes[b] = arr.concat(extra); }
+    else p.notes[b] = arr.filter(nt => nt.s < len).map(nt => ({...nt, l: Math.min(nt.l, len - nt.s)}));
+  }
   p.bars = bars;
 }
-const patEmpty = p => !Object.keys(p.rows).length;
-const anySolo = () => pads.some(p => p.solo);
+const patEmpty = p => !Object.keys(p.rows).length && !Object.values(p.notes || {}).some(a => a.length);
+const anySolo = () => pads.some(p => p.solo) || banks.some(B => B.type === 'inst' && B.p.solo);
 const audible = i => { const p = pads[i]; return p.buffer && !p.mute && (!anySolo() || p.solo); };
 const stepDur = () => 60 / S.bpm / 4;
 const cutoff = f => 60 * Math.pow(20000 / 60, f);
@@ -70,8 +82,8 @@ const velGain = v => Math.pow(clamp(v, 0, 1), 1.5);
    UNDO / AUTOSAVE
    ========================================================= */
 const undoStack = [], redoStack = [];
-const snapshot = () => ({pads: pads.map(p => ({...p})), patterns: structuredClone(patterns), song: structuredClone(song), bpm: S.bpm, swing: S.swing});
-function restore(s) { pads = s.pads.map(p => ({...p})); patterns = structuredClone(s.patterns); song = structuredClone(s.song); S.bpm = s.bpm; S.swing = s.swing; S.pat = Math.min(S.pat, 15); refreshAll(); dirty(); }
+const snapshot = () => ({pads: pads.map(p => ({...p})), patterns: structuredClone(patterns), song: structuredClone(song), banks: structuredClone(banks), bpm: S.bpm, swing: S.swing});
+function restore(s) { pads = s.pads.map(p => ({...p})); patterns = structuredClone(s.patterns); song = structuredClone(s.song); if (s.banks) banks = structuredClone(s.banks); S.bpm = s.bpm; S.swing = s.swing; S.pat = Math.min(S.pat, 15); refreshAll(); dirty(); }
 function pushUndo() { undoStack.push(snapshot()); if (undoStack.length > 80) undoStack.shift(); redoStack.length = 0; dirty(); updUndo(); }
 function undo() { if (!undoStack.length) { toast('Nothing to undo'); return; } redoStack.push(snapshot()); restore(undoStack.pop()); updUndo(); setStatus('UNDO'); }
 function redo() { if (!redoStack.length) { toast('Nothing to redo'); return; } undoStack.push(snapshot()); restore(redoStack.pop()); updUndo(); setStatus('REDO'); }
@@ -92,7 +104,7 @@ function serialize(forFile) {
     return o;
   });
   return {app: 'BeatPad', version: 2, bpm: S.bpm, swing: S.swing, metro: S.metro, quant: S.quant, songMode: S.songMode, fx: S.fx, master: S.master,
-    keyMap, midiMap, patterns, song, pads: padsOut, buffers};
+    keyMap, midiMap, patterns, song, banks, kbOct: S.kbOct, pads: padsOut, buffers};
 }
 async function autosave() {
   try { await Store.put('project', serialize(false), 'autosave'); lastSaved = new Date(); }
@@ -125,9 +137,25 @@ async function deserialize(d) {
       const i = +key; if (!(i >= 0 && i < 64) || !Array.isArray(row)) continue;
       for (let st = 0; st < patLen(p); st++) { const n = row[st]; if (n && typeof n === 'object') setNote(p, i, st, {v: num(n.v, .01, 1, 1), n: num(n.n, -.5, .5, 0), p: num(n.p, .05, 1, 1)}); }
     }
+    if (s && s.notes && typeof s.notes === 'object') for (let b = 0; b < 4; b++) {
+      const arr = s.notes[b]; if (!Array.isArray(arr)) continue;
+      p.notes[b] = arr.slice(0, 2000).filter(x => x && typeof x === 'object').map(x => ({s: num(x.s, 0, patLen(p) - .01, 0), l: num(x.l, .05, 64, 1), n: Math.round(num(x.n, 0, 127, 60)), v: num(x.v, .01, 1, .8)}));
+    }
     return p;
   });
   pads = np; patterns = npats;
+  banks = Array.from({length: 4}, (_, b) => {
+    const B = newBank(), s = Array.isArray(d.banks) && d.banks[b] && typeof d.banks[b] === 'object' ? d.banks[b] : {};
+    B.type = s.type === 'inst' ? 'inst' : 'drums';
+    B.inst = typeof s.inst === 'string' && INST.catalog.some(c => c.id === s.inst) ? s.inst : 'syn:keys';
+    B.key = Math.round(num(s.key, 0, 11, 0)); B.scale = typeof s.scale === 'string' && INST.SCALES[s.scale] ? s.scale : 'minor';
+    B.octave = Math.round(num(s.octave, 0, 7, 3)); B.chords = ['off', 'triad', '7th'].includes(s.chords) ? s.chords : 'off';
+    const sp = s.p || {};
+    B.p = {vol: num(sp.vol, 0, 1, .8), pan: num(sp.pan, -1, 1, 0), tune: Math.round(num(sp.tune, -24, 24, 0)), filter: num(sp.filter, 0, 1, 1), reso: num(sp.reso, .5, 15, .7),
+      attack: num(sp.attack, 0, .5, 0), decay: num(sp.decay, 0, 3, 0), sRev: num(sp.sRev, 0, 1, .15), sDly: num(sp.sDly, 0, 1, 0), mute: !!sp.mute, solo: !!sp.solo};
+    return B;
+  });
+  S.kbOct = Math.round(num(d.kbOct, 0, 7, 3));
   song = Array.isArray(d.song) && d.song.length ? d.song.slice(0, 64).map(r => ({pat: Math.round(num(r && r.pat, 0, 15, 0)), reps: Math.round(num(r && r.reps, 1, 16, 1))})) : [{pat: 0, reps: 4}];
   if (Array.isArray(d.keyMap) && d.keyMap.length === 16) keyMap = d.keyMap.map(k => ({code: typeof (k && k.code) === 'string' ? k.code : null, label: String((k && k.label) || '').slice(0, 4)}));
   if (Array.isArray(d.midiMap) && d.midiMap.length === 16) midiMap = d.midiMap.map(n => Math.round(num(n, 0, 127, 36)));
@@ -150,7 +178,7 @@ async function deserializeV1(d) {
     if (s.wav) p.buffer = await decodeCtx().decodeAudioData(Codec.unb64(s.wav));
     if (s.code) keyMap[i] = {code: String(s.code), label: String(s.keyLabel || '').slice(0, 4)};
   }
-  pads = np; patterns = Array.from({length: 16}, () => newPattern(1));
+  pads = np; patterns = Array.from({length: 16}, () => newPattern(1)); banks = Array.from({length: 4}, newBank);
   if (Array.isArray(d.pattern)) for (let i = 0; i < 16; i++) for (let s = 0; s < 16; s++) if (d.pattern[i] && d.pattern[i][s]) setNote(patterns[0], i, s, {v: 1, n: 0, p: 1});
   S.bpm = clamp(Math.round(+d.bpm || 90), 40, 240); S.swing = clamp(+d.swing || 0, 0, .3);
 }
@@ -230,12 +258,12 @@ function stopVoice(v, t, rel = .012) {
 }
 function chokeSet(set, t) { if (!set) return; for (const v of set) stopVoice(v, t); set.clear(); }
 /* Play pad i on context c at time `when`. holdUntil = time to release Note-on / Loop pads. */
-function trigger(c, g, reg, i, when, vel, holdUntil) {
+function trigger(c, g, reg, i, when, vel, holdUntil, semis = 0) {
   const p = pads[i]; if (!p.buffer) return null;
   if (p.group) chokeSet(reg.byGroup.get(p.group), when);
   if (p.poly === 'mono' || p.mode !== 'oneshot') chokeSet(reg.byPad.get(i), when);
   const buf = p.reverse ? revBuf(p.buffer) : p.buffer;
-  const src = c.createBufferSource(); src.buffer = buf; src.playbackRate.value = Math.pow(2, p.tune / 12);
+  const src = c.createBufferSource(); src.buffer = buf; src.playbackRate.value = Math.pow(2, (p.tune + semis) / 12);
   const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = cutoff(p.filter); f.Q.value = p.reso;
   const env = c.createGain(), pan = c.createStereoPanner(), out = c.createGain();
   pan.pan.value = p.pan; out.gain.value = p.vol * velGain(vel);
@@ -258,7 +286,7 @@ function trigger(c, g, reg, i, when, vel, holdUntil) {
   return v;
 }
 function noteOff(i, t) { if (pads[i].mode === 'oneshot') return; chokeSet(live.byPad.get(i), t); }
-function allNotesOff() { if (!ctx) return; for (const [i, set] of live.byPad) if (pads[i] && pads[i].mode !== 'oneshot') chokeSet(set, ctx.currentTime); }
+function allNotesOff() { if (!ctx) return; for (const [i, set] of live.byPad) if (pads[i] && pads[i].mode !== 'oneshot') chokeSet(set, ctx.currentTime); [...liveNotes.keys()].forEach(noteOffLive); }
 function previewPad(i) {
   if (!ctx || !pads[i].buffer) return;
   trigger(ctx, G, live, i, ctx.currentTime, 1, pads[i].mode === 'oneshot' ? null : ctx.currentTime + .8);
@@ -271,10 +299,304 @@ function click(t, acc) {
 }
 
 /* =========================================================
+   INSTRUMENT BANKS — a bank can play one instrument across pitches (keygroup style)
+   ========================================================= */
+const insOf = b => INST.get(banks[b].inst);
+const instAudible = b => { const p = banks[b].p; return !p.mute && (!anySolo() || p.solo); };
+const liveNotes = new Map();   // input key -> {b, notes, vel, voices, t0, recStart, pitched}
+const skipNotes = new Set();   // freshly recorded notes the scheduler should not double-play
+const QWERTY = {KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15, Semicolon: 16};
+const QW_LABEL = Object.fromEntries(Object.entries(QWERTY).map(([c, o]) => [o, codeLabel(c)]));
+const STRUMMED = /guitar|banjo|harp|sitar|koto|shamisen|syn:guitar/;
+function chordLabel(B, slot) {
+  const ns = INST.chordNotes(B, slot), r = ns[0];
+  if (ns.length < 2) return INST.noteName(r);
+  const third = ns[1] - r, fifth = ns[2] - r;
+  return INST.KEYS[r % 12] + (third === 3 ? (fifth === 6 ? 'dim' : 'm') : (fifth === 8 ? 'aug' : '')) + (ns.length > 3 ? '7' : '');
+}
+function warmBank(b) {
+  if (!isInst(b)) return Promise.resolve();
+  const B = banks[b], ins = insOf(b), want = [];
+  for (let s = 0; s < 16; s++) want.push(...INST.chordNotes(B, s));
+  for (const p of patterns) (p.notes[b] || []).forEach(n => want.push(n.n));
+  for (let m = 12 * (S.kbOct + 1); m <= 12 * (S.kbOct + 1) + 24; m++) want.push(m);
+  const first = !ins.loaded;
+  if (first) setStatus(`LOADING ${ins.name.toUpperCase()}…`, true);
+  return ins.load().then(() => ins.warm(want.map(m => m + B.p.tune))).then(() => {
+    if (first) { setStatus(`${ins.name.toUpperCase()} READY`); if (b === S.bank) drawWave(); }
+  }).catch(() => { setStatus(''); toast(`Couldn't download ${ins.name} — check your internet connection, or pick a Built-in instrument`); });
+}
+function addSends(c, g, out, P) {
+  if (P.sRev > 0) { const s = c.createGain(); s.gain.value = P.sRev; out.connect(s); s.connect(g.revIn); }
+  if (P.sDly > 0) { const s = c.createGain(); s.gain.value = P.sDly; out.connect(s); s.connect(g.dlyIn); }
+}
+/* Play note m of bank b's instrument at `when`; offAt = release time (null = held until released). */
+function instVoice(c, g, reg, b, m, when, vel, offAt) {
+  const B = banks[b], P = B.p, ins = insOf(b), n = m + P.tune, v = ins.get(n);
+  if (!v) { ins.note(n).catch(() => {}); return null; }
+  const src = c.createBufferSource(); src.buffer = v.buf; src.playbackRate.value = v.rate;
+  const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = cutoff(P.filter); f.Q.value = P.reso;
+  const env = c.createGain(), pan = c.createStereoPanner(), out = c.createGain();
+  pan.pan.value = P.pan; out.gain.value = P.vol * velGain(vel);
+  src.connect(f); f.connect(env); env.connect(pan); pan.connect(out); out.connect(g.input); addSends(c, g, out, P);
+  const atk = Math.max(.003, P.attack);
+  env.gain.setValueAtTime(0, when); env.gain.linearRampToValueAtTime(1, when + atk);
+  if (P.decay > 0) env.gain.setTargetAtTime(0, when + atk, P.decay / 4);
+  src.start(when);
+  const end = when + v.buf.duration / v.rate, rel = ins.release;
+  if (offAt != null) { env.gain.setTargetAtTime(0, Math.max(when + atk, offAt), rel / 4); try { src.stop(Math.min(end, offAt + rel * 2)); } catch (_) {} }
+  const voice = {src, env, rel}, key = 'i' + b;
+  regAdd(reg.byPad, key, voice); src.onended = () => { const a = reg.byPad.get(key); if (a) a.delete(voice); };
+  return voice;
+}
+function noteOnLive(key, b, notes, vel, strum = 0) {
+  if (!ctx || !G || !powered) return;
+  if (ctx.state === 'suspended') ctx.resume();
+  if (liveNotes.has(key)) noteOffLive(key);
+  const t = ctx.currentTime, Pm = banks[b].p, rec = {b, notes, vel, voices: [], t0: t};
+  liveNotes.set(key, rec);
+  if (!Pm.mute) notes.forEach((m, k) => {
+    const when = t + k * strum, v = instVoice(ctx, G, live, b, m, when, vel, null);
+    if (v) rec.voices.push(v);
+    else insOf(b).note(m + Pm.tune).then(() => {
+      if (liveNotes.get(key) !== rec) return;
+      const vv = instVoice(ctx, G, live, b, m, ctx.currentTime, vel, null); if (vv) rec.voices.push(vv);
+    }).catch(() => toast(`Couldn't load ${insOf(b).name} — check your connection`));
+  });
+  notes.forEach(m => { kbLight(m, true); midiInstNote(b, m, vel, t, null); });
+  if (isPlaying && S.seqRec) rec.recStart = {pi: TP.pat, raw: (t - TP.anchor) / stepDur()};
+  remoteKeys(notes, true);
+}
+function noteOffLive(key) {
+  const rec = liveNotes.get(key); if (!rec) return;
+  liveNotes.delete(key);
+  const t = ctx.currentTime;
+  if (rec.pitched) { if (pads[rec.i] && pads[rec.i].mode !== 'oneshot') rec.voices.forEach(v => stopVoice(v, t)); }
+  else rec.voices.forEach(v => stopVoice(v, t, v.rel / 4));
+  rec.notes.forEach(m => { kbLight(m, false); if (!rec.pitched) midiInstOff(rec.b, m); });
+  remoteKeys(rec.notes, false);
+  if (rec.recStart && isPlaying && S.seqRec && !rec.pitched) recordInstNotes(rec, t);
+}
+function recordInstNotes(rec, t) {
+  const {pi, raw} = rec.recStart, pat = patterns[pi], len = patLen(pat), sd = stepDur();
+  if (!recUndoDone) { pushUndo(); recUndoDone = true; }
+  const q = S.quant ? Math.round(raw) : Math.round(raw * 4) / 4;
+  let s = ((q % len) + len) % len; if (s > len - .01) s = 0;
+  let l = (t - rec.t0) / sd; l = S.quant ? Math.max(1, Math.round(l)) : Math.max(.25, Math.round(l * 4) / 4);
+  const arr = pat.notes[rec.b] || (pat.notes[rec.b] = []);
+  const startTime = TP.anchor + q * sd;
+  rec.notes.forEach(m => {
+    let nt = arr.find(n => Math.abs(n.s - s) < .01 && n.n === m);
+    if (nt) { nt.l = l; nt.v = +rec.vel.toFixed(2); } else { nt = {s, l, n: m, v: +rec.vel.toFixed(2)}; arr.push(nt); }
+    if (startTime >= TP.nextTime - 1e-4) skipNotes.add(nt);
+  });
+  if (pi === S.pat) renderRoll(); dirty();
+}
+/* Keyboard input (on-screen, computer keys, MIDI keyboard, phone): instrument bank, or the selected drum pad at any pitch */
+function kbDown(m, vel, key, b = S.bank) {
+  if (!ctx || !G || !powered) return;
+  if (S.full) vel = 1;
+  if (isInst(b)) { noteOnLive(key, b, [m], vel); return; }
+  const i = S.sel;
+  if (!pads[i].buffer) { setStatus('Select a pad with a sound — the keyboard plays it at any pitch'); return; }
+  if (liveNotes.has(key)) noteOffLive(key);
+  const v = trigger(ctx, G, live, i, ctx.currentTime, vel, null, m - 60);
+  liveNotes.set(key, {b: -1, i, notes: [m], voices: v ? [v] : [], pitched: true});
+  kbLight(m, true); remoteKeys([m], true);
+}
+const kbUp = key => noteOffLive(key);
+function midiInstNote(b, m, vel, t, dur) {
+  if (!midiOutPort) return; const ch = b & 15; // banks A–D send on MIDI channels 1–4
+  midiSend([0x90 | ch, m & 127, clamp(Math.round(vel * 127), 1, 127)], t);
+  if (dur != null) midiSend([0x80 | ch, m & 127, 0], t + dur);
+}
+function midiInstOff(b, m) { if (midiOutPort) midiSend([0x80 | (b & 15), m & 127, 0]); }
+
+/* ---------- keyboard module ---------- */
+let kbWidth = 0;
+function renderKeyboard(force) {
+  const box = $('#kbd'); if (!box) return;
+  const w = box.clientWidth || 600; if (!force && w === kbWidth && box.children.length) { kbLabel(); return; }
+  kbWidth = w;
+  const whiteW = w < 520 ? 30 : 38, nWhite = clamp(Math.floor(w / whiteW), 7, 52), start = 12 * (S.kbOct + 1), WH = [0, 2, 4, 5, 7, 9, 11];
+  const keys = []; let wc = 0;
+  for (let m = start; wc < nWhite; m++) { const white = WH.includes(m % 12); if (white) wc++; keys.push({m, white}); }
+  const ww = 100 / nWhite, inst = isInst(S.bank), B = banks[S.bank], frag = [], blacks = []; let wi = 0;
+  keys.forEach(k => {
+    const d = el('div', 'kkey ' + (k.white ? 'w' : 'b')); d.dataset.m = k.m;
+    if (k.white) { d.style.left = (wi * ww) + '%'; d.style.width = ww + '%'; wi++; } else { d.style.left = (wi * ww - ww * .31) + '%'; d.style.width = (ww * .62) + '%'; }
+    if (inst && INST.inScale(B, k.m)) d.classList.add('sc');
+    const qi = k.m - start; if (inst && QW_LABEL[qi] != null) d.appendChild(el('span', 'kq', QW_LABEL[qi]));
+    if (k.m % 12 === 0) d.appendChild(el('span', 'kn', INST.noteName(k.m)));
+    d.setAttribute('aria-label', INST.noteName(k.m));
+    (k.white ? frag : blacks).push(d);
+  });
+  box.replaceChildren(...frag, ...blacks);
+  for (const r of liveNotes.values()) r.notes.forEach(m => kbLight(m, true));
+  kbLabel();
+}
+function kbLabel() {
+  const l = $('#kbLbl'); if (!l) return;
+  const start = 12 * (S.kbOct + 1);
+  l.textContent = `OCT ${S.kbOct} · ${isInst(S.bank) ? insOf(S.bank).name : (pads[S.sel].buffer ? padLabel(S.sel) + ' ' + pads[S.sel].name + ' (pitched)' : 'select a pad')}`;
+  l.title = `Keys start at ${INST.noteName(start)}`;
+}
+function kbLight(m, on) { $$(`.kkey[data-m="${m}"]`).forEach(k => k.classList.toggle('on', on)); }
+function kbFlash(m, dur) { kbLight(m, true); setTimeout(() => { if (![...liveNotes.values()].some(r => r.notes.includes(m))) kbLight(m, false); }, Math.max(80, dur * 1000)); }
+function shiftKbOct(d) { S.kbOct = clamp(S.kbOct + d, 0, 7); renderKeyboard(true); setStatus(`KEYBOARD OCTAVE ${S.kbOct}`); if (isInst(S.bank)) warmBank(S.bank); notifyState(); }
+(function kbInput() {
+  const box = $('#kbd'), act = new Map();
+  const keyAt = e => { const t = box.ownerDocument.elementFromPoint(e.clientX, e.clientY); return t && t.closest ? t.closest('.kkey') : null; };
+  box.addEventListener('pointerdown', e => {
+    e.preventDefault(); const k = keyAt(e); if (!k) return;
+    try { box.setPointerCapture(e.pointerId); } catch (_) {}
+    const r = k.getBoundingClientRect(), vel = clamp(.45 + .55 * (e.clientY - r.top) / r.height, .3, 1);
+    act.set(e.pointerId, {m: +k.dataset.m, vel}); kbDown(+k.dataset.m, vel, 'u' + e.pointerId); tour.notify('key');
+  });
+  box.addEventListener('pointermove', e => {
+    const a = act.get(e.pointerId); if (!a) return; const k = keyAt(e); if (!k) return;
+    const m = +k.dataset.m; if (m !== a.m) { kbUp('u' + e.pointerId); a.m = m; kbDown(m, a.vel, 'u' + e.pointerId); }
+  });
+  const up = e => { if (act.has(e.pointerId)) { act.delete(e.pointerId); kbUp('u' + e.pointerId); } };
+  box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+  box.addEventListener('contextmenu', e => e.preventDefault());
+})();
+
+/* ---------- instrument controls (Pad Controls module) ---------- */
+function renderInstCtl() {
+  const b = S.bank, inst = isInst(b), B = banks[b];
+  setOn($('#btnBankMode'), inst); $('#btnBankMode').innerHTML = inst ? 'Instrument<br>Bank' : 'Drum<br>Bank';
+  $('#instCtl').hidden = !inst;
+  if (inst) {
+    $('#instName').textContent = insOf(b).name.toUpperCase();
+    $('#instKey').value = B.key; $('#instScale').value = B.scale; $('#instOctLbl').textContent = 'OCT ' + B.octave; $('#instChords').value = B.chords;
+  }
+  ['#btnRecSample', '#btnLoadFile', '#btnEdit', '#btnChop', '#btnReverse'].forEach(id => $(id).classList.toggle('dim', inst));
+}
+function instChanged() { renderPads(); renderInstCtl(); renderKeyboard(true); renderRoll(); updateScreen(); drawWave(); warmBank(S.bank); dirty(); notifyState(); }
+function setBankType(b, type) {
+  if (banks[b].type === type) return;
+  pushUndo(); banks[b].type = type;
+  if (type === 'inst') toast(`Bank ${BANKS[b]} plays ${insOf(b).name} — pads are notes, choose another instrument anytime`);
+  else toast(`Bank ${BANKS[b]} back to drums — your pad sounds are untouched`);
+  instChanged();
+}
+function loadInstrument(b, id) {
+  pushUndo(); banks[b].type = 'inst'; banks[b].inst = id;
+  if (b !== S.bank) setBank(b); instChanged(); tour.notify('inst');
+  toast(`${INST.displayName(id)} → bank ${BANKS[b]}`);
+}
+const drumGuard = () => { if (isInst(S.bank)) { toast('This bank is an instrument — switch it to Drum Bank to edit samples'); return true; } return false; };
+
+/* ---------- instrument browser (Library → Instruments) ---------- */
+async function previewInstrument(id) {
+  initAudio(); const ins = INST.get(id), notes = [60, 64, 67, 72];
+  if (!ins.loaded) toast(`Loading ${ins.name}…`);
+  try { await ins.load(); await ins.warm(notes); } catch (e) { toast(`Couldn't download ${ins.name} — check your connection`); return; }
+  notes.forEach((m, k) => {
+    const v = ins.get(m); if (!v) return; const t = ctx.currentTime + .02 + k * .16;
+    const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = v.buf; s.playbackRate.value = v.rate; g.gain.setValueAtTime(.7, t); g.gain.setTargetAtTime(0, t + .9, .15);
+    s.connect(g); g.connect(G.input); s.start(t); s.stop(t + 1.8);
+  });
+}
+function renderInstList() {
+  const q = ($('#instSearch').value || '').trim().toLowerCase(), box = $('#instList'); box.replaceChildren();
+  let fam = '';
+  INST.catalog.filter(c => !q || (c.name + ' ' + c.family).toLowerCase().includes(q)).forEach(c => {
+    if (c.family !== fam) { fam = c.family; box.appendChild(el('div', 'grp', fam)); }
+    const cur = banks.findIndex(B => B.type === 'inst' && B.inst === c.id);
+    const row = libRow(c.name, cur >= 0 ? `In bank ${BANKS[cur]}` : (c.id.startsWith('syn:') ? 'Built-in synth' : 'General MIDI · downloads on first use'), null, () => { loadInstrument(+$('#instBank').value, c.id); renderInstList(); });
+    row.querySelector('.mini').onclick = () => previewInstrument(c.id);
+    row.querySelector('.mini.blue').textContent = 'Load → Bank';
+    box.appendChild(row);
+  });
+  if (!box.children.length) box.appendChild(el('p', 'note', 'No instruments match that search.'));
+}
+
+/* ---------- piano roll (sequencer view for instrument banks) ---------- */
+const ROW_H = 15;
+let rollRange = {lo: 36, hi: 84}, rollLastLen = 1;
+function renderRoll() {
+  const wrap = $('#rollWrap'); if (!wrap) return;
+  const inst = isInst(S.bank);
+  wrap.hidden = !inst; $('#seqGridWrap').hidden = inst; $('#btnStepEdit').hidden = inst;
+  if (inst && S.stepEdit) { S.stepEdit = false; setOn($('#btnStepEdit'), false); $('#stepEditor').hidden = true; }
+  if (!inst) return;
+  const b = S.bank, B = banks[b], pat = patterns[S.pat], notes = pat.notes[b] || [], off = S.barPage * 16, len = patLen(pat);
+  let lo = INST.rootOf(B) - 12, hi = lo + 47;
+  notes.forEach(n => { lo = Math.min(lo, n.n); hi = Math.max(hi, n.n); });
+  lo = Math.max(0, lo); hi = Math.min(127, hi); rollRange = {lo, hi};
+  const H = ROW_H * (hi - lo + 1), keys = $('#rollKeys'), roll = $('#roll');
+  keys.style.height = roll.style.height = H + 'px';
+  const kk = [], rows = [];
+  for (let m = hi; m >= lo; m--) {
+    const black = [1, 3, 6, 8, 10].includes(m % 12), insc = INST.inScale(B, m), root = (m - B.key) % 12 === 0;
+    const k = el('div', 'rk' + (black ? ' b' : '') + (root ? ' root' : ''), (m % 12 === 0 || root) ? INST.noteName(m) : ''); k.dataset.m = m; kk.push(k);
+    const r = el('div', 'rr' + (insc ? ' sc' : '') + (black ? ' b' : '') + (m % 12 === 0 ? ' c' : '')); r.style.top = ((hi - m) * ROW_H) + 'px'; rows.push(r);
+  }
+  keys.replaceChildren(...kk);
+  const ns = [];
+  notes.forEach((n, idx) => {
+    if (n.s >= off + 16 || n.s + n.l <= off) return;
+    const d = el('div', 'rn'); d.dataset.idx = idx;
+    d.style.left = ((n.s - off) / 16 * 100) + '%'; d.style.width = `calc(${n.l / 16 * 100}% - 2px)`; d.style.top = ((hi - n.n) * ROW_H + 1) + 'px';
+    d.style.setProperty('--v', n.v); d.title = `${INST.noteName(n.n)} · velocity ${Math.round(n.v * 127)}`;
+    ns.push(d);
+  });
+  const ph = $('#rollPh');
+  roll.replaceChildren(...rows, ...ns, ph);
+  $('#rollHead').replaceChildren(el('div', 'rh-gut', insOf(b).name), ...Array.from({length: 16}, (_, c) => { const s = off + c; return el('div', 'hc' + (s >= len ? ' out' : ''), s % 4 === 0 ? `${(s >> 4) + 1}.${((s >> 2) % 4) + 1}` : '·'); }));
+  if (!wrap.dataset.scrolled || wrap.dataset.scrolled !== `${b}:${B.key}:${B.octave}`) {
+    wrap.dataset.scrolled = `${b}:${B.key}:${B.octave}`;
+    const sc = $('#rollScroll'); sc.scrollTop = Math.max(0, (hi - (INST.rootOf(B) + 14)) * ROW_H);
+  }
+}
+function rollPreview(b, m) { if (!ctx || !powered) return; const t = ctx.currentTime; instVoice(ctx, G, live, b, m, t, .8, t + .25); kbFlash(m, .25); }
+(function rollInput() {
+  const roll = $('#roll'); let d = null;
+  const pos = e => { const r = roll.getBoundingClientRect(); return {x: (e.clientX - r.left) / r.width * 16 + S.barPage * 16, m: rollRange.hi - Math.floor((e.clientY - r.top) / ROW_H)}; };
+  const snap = x => S.quant ? Math.floor(x + 1e-6) : Math.floor(x * 4 + 1e-6) / 4;
+  roll.addEventListener('pointerdown', e => {
+    if (!isInst(S.bank)) return; e.preventDefault();
+    const b = S.bank, pat = patterns[S.pat], len = patLen(pat), arr = pat.notes[b] || (pat.notes[b] = []), p = pos(e), t = e.target.closest('.rn');
+    pushUndo();
+    if (t) {
+      const nt = arr[+t.dataset.idx], r = t.getBoundingClientRect();
+      d = {nt, b, mode: e.clientX > r.right - 9 ? 'resize' : 'move', p0: p, s0: nt.s, l0: nt.l, n0: nt.n, moved: false, len};
+    } else {
+      const s = snap(p.x); if (s >= len || p.m < 0 || p.m > 127) return;
+      const nt = {s, l: Math.min(rollLastLen, len - s), n: p.m, v: .85}; arr.push(nt);
+      d = {nt, b, mode: 'resize', p0: p, s0: s, l0: nt.l, n0: nt.n, moved: true, created: true, len};
+      rollPreview(b, p.m); renderRoll(); tour.notify('roll');
+    }
+    try { roll.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  roll.addEventListener('pointermove', e => {
+    if (!d) return; const p = pos(e), dx = p.x - d.p0.x, step = S.quant ? 1 : .25;
+    if (Math.abs(dx) > .2 || p.m !== d.p0.m) d.moved = true;
+    if (!d.moved) return;
+    if (d.mode === 'move') {
+      d.nt.s = clamp(Math.round((d.s0 + dx) / step) * step, 0, d.len - step);
+      const nn = clamp(d.n0 + (p.m - d.p0.m), 0, 127); if (nn !== d.nt.n) { d.nt.n = nn; rollPreview(d.b, nn); }
+    } else d.nt.l = clamp(Math.round((d.created ? Math.max(step, p.x - d.nt.s) : d.l0 + dx) / step) * step, step, d.len - d.nt.s);
+    renderRoll();
+  });
+  const end = () => {
+    if (!d) return;
+    const arr = patterns[S.pat].notes[d.b] || [];
+    if (!d.moved && !d.created) { arr.splice(arr.indexOf(d.nt), 1); } else rollLastLen = d.nt.l;
+    d = null; renderRoll(); dirty();
+  };
+  roll.addEventListener('pointerup', end); roll.addEventListener('pointercancel', end);
+  $('#rollKeys').addEventListener('pointerdown', e => { const k = e.target.closest('.rk'); if (k && isInst(S.bank)) rollPreview(S.bank, +k.dataset.m); });
+})();
+
+/* =========================================================
    TRANSPORT / SCHEDULER
    ========================================================= */
 let isPlaying = false, recUndoDone = false;
 const P = {pat: 0, step: 0, nextTime: 0, anchor: 0, songIdx: 0, songRep: 0, queued: null};
+const TP = P;
 const skip = new Set();
 const held = new Map(); // pad -> {vel, next}
 const LOOK = .12;
@@ -339,6 +661,17 @@ function schedStep(pi, s, t, sd) {
     midiNote(i, n.v, when, hold ? hold - when : sd * .9);
     hits.push([i, n.v, when]);
   }
+  for (const bk in (pat.notes || {})) {
+    const b = +bk; if (!isInst(b) || !instAudible(b)) continue;
+    for (const nt of pat.notes[bk]) {
+      if (Math.floor(nt.s + 1e-6) !== s) continue;
+      if (skipNotes.has(nt)) { skipNotes.delete(nt); continue; }
+      const when = Math.max(ctx.currentTime, tt + (nt.s - s) * sd), dur = nt.l * sd;
+      instVoice(ctx, G, live, b, nt.n, when, nt.v, when + dur);
+      midiInstNote(b, nt.n, nt.v, when, dur);
+      later(when, () => { kbFlash(nt.n, dur); if (b === S.bank) { const B = banks[b]; for (let sl = 0; sl < 16; sl++) if (INST.chordNotes(B, sl)[0] === nt.n) { flashPad(b * 16 + sl, nt.v); break; } } else remoteHit(b * 16, nt.v); });
+    }
+  }
   if (S.metro && s % 4 === 0) click(tt, s % 16 === 0);
   if (S.clock === 'send') for (let k = 0; k < 6; k++) midiSend([0xf8], t + k * sd / 6);
   later(tt, () => { if (!isPlaying) return; if (pi === P.pat || pi === S.pat) setPlayhead(pi === S.pat ? s : -1, pi); hits.forEach(([i, v]) => flashPad(i, v)); });
@@ -388,6 +721,12 @@ function padDown(i, vel) {
   if (!ctx || !G || !powered) return;
   if (ctx.state === 'suspended') ctx.resume();
   if (S.full) vel = 1;
+  if (isInst(i >> 4)) {
+    const b = i >> 4, B = banks[b], notes = INST.chordNotes(B, i % 16);
+    select(i); flashPad(i, vel); tour.notify('hit');
+    noteOnLive('p' + i, b, notes, vel, notes.length > 1 && STRUMMED.test(B.inst) ? .024 : 0);
+    return;
+  }
   select(i); flashPad(i, vel); tour.notify('hit');
   const p = pads[i];
   if (!p.buffer) { setStatus('EMPTY PAD — open the Library or press Sample Record'); return; }
@@ -398,6 +737,7 @@ function padDown(i, vel) {
   if (isPlaying && S.seqRec) recordAt(i, vel, ctx.currentTime);
 }
 function padUp(i) {
+  if (liveNotes.has('p' + i)) { noteOffLive('p' + i); return; }
   if (!held.has(i)) return;
   held.delete(i);
   if (ctx) { noteOff(i, ctx.currentTime); midiNoteOff(i); }
@@ -436,13 +776,21 @@ function renderPads() {
   for (let slot = 0; slot < 16; slot++) {
     const i = S.bank * 16 + slot, p = pads[i], b = padEls[slot];
     b.querySelector('.num').textContent = slot + 1;
+    if (isInst(S.bank)) {
+      const nm = chordLabel(banks[S.bank], slot);
+      b.querySelector('.nm').textContent = nm; b.querySelector('.key').textContent = '';
+      b.classList.remove('empty'); b.classList.add('note'); b.classList.toggle('sel', i === S.sel);
+      b.setAttribute('aria-label', `Pad ${padLabel(i)}, ${insOf(S.bank).name} ${nm}`);
+      continue;
+    }
+    b.classList.remove('note');
     b.querySelector('.nm').textContent = p.buffer ? p.name : 'Empty';
     b.querySelector('.key').textContent = keyMap[slot].label || '';
     b.classList.toggle('empty', !p.buffer); b.classList.toggle('sel', i === S.sel);
     b.setAttribute('aria-label', `Pad ${padLabel(i)}, ${p.buffer ? p.name : 'empty'}${keyMap[slot].label ? ', key ' + keyMap[slot].label : ''}`);
   }
   $$('#banks .bank').forEach(b => setOn(b, +b.dataset.b === S.bank));
-  $('#bankLbl').textContent = 'BANK ' + BANKS[S.bank];
+  $('#bankLbl').textContent = 'BANK ' + BANKS[S.bank] + (isInst(S.bank) ? ' · ' + insOf(S.bank).name.toUpperCase() : '');
   ledRefresh(); notifyState();
 }
 function flashPad(i, v = 1) {
@@ -453,7 +801,8 @@ function flashPad(i, v = 1) {
 }
 function setBank(b) {
   S.bank = clamp(b, 0, 3); S.sel = S.bank * 16 + (S.sel % 16);
-  renderPads(); renderGrid(); select(S.sel, true); setStatus('BANK ' + BANKS[S.bank]);
+  renderPads(); renderGrid(); select(S.sel, true); setStatus('BANK ' + BANKS[S.bank] + (isInst(S.bank) ? ' · ' + insOf(S.bank).name.toUpperCase() : ''));
+  renderInstCtl(); renderKeyboard(true); renderRoll(); warmBank(S.bank);
 }
 function select(i, force) {
   if (i === S.sel && !force) return;
@@ -461,7 +810,7 @@ function select(i, force) {
   padEls.forEach((b, slot) => b.classList.toggle('sel', S.bank * 16 + slot === S.sel));
   $$('.rl').forEach(r => r.classList.toggle('sel', S.bank * 16 + (+r.dataset.slot) === S.sel));
   syncKnobs(); setOn($('#btnReverse'), pads[i].reverse);
-  updateScreen(); drawWave();
+  updateScreen(); drawWave(); kbLabel();
   if (!$('#editModal').hidden) fillEdit();
 }
 function assignBuffer(i, buffer, name, keep) {
@@ -513,11 +862,11 @@ let lastUndoT = 0;
 function pushUndoThrottled() { const t = performance.now(); if (t - lastUndoT > 800) pushUndo(); lastUndoT = t; }
 const knobs = [Knob($('#k1'), 1), Knob($('#k2'), 2), Knob($('#k3'), 3)];
 function syncKnobs() {
-  const pg = KPAGES[S.kpage], p = pads[S.sel];
+  const pg = KPAGES[S.kpage], p = chan(S.sel);
   pg.forEach((o, j) => knobs[j].config(o, p[o.k]));
   $('#kPageLbl').textContent = `${S.kpage + 1}/3`;
 }
-function knobChange(k, v) { pads[S.sel][k] = v; updateScreen(); dirty(); if (!$('#mixerModal').hidden) renderMixer(); }
+function knobChange(k, v) { chan(S.sel)[k] = v; updateScreen(); dirty(); if (!$('#mixerModal').hidden) renderMixer(); }
 
 /* =========================================================
    UI — SCREEN, WAVEFORM, METER
@@ -526,6 +875,15 @@ let statusTimer, toastTimer;
 function setStatus(msg, sticky) { $('#status').textContent = msg || ''; clearTimeout(statusTimer); if (msg && !sticky) statusTimer = setTimeout(() => $('#status').textContent = '', 3500); }
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3000); }
 function updateScreen() {
+  if (isInst(S.bank)) {
+    const B = banks[S.bank], c = B.p, slot = S.sel % 16, notes = INST.chordNotes(B, slot);
+    $('#scrPad').textContent = `BANK ${BANKS[S.bank]} · ${insOf(S.bank).name.toUpperCase()}`;
+    const info = [['PAD', `${slot + 1} = ${chordLabel(B, slot)}${notes.length > 1 ? ' (' + notes.map(INST.noteName).join(' ') + ')' : ''}`], ['KEY', `${INST.KEYS[B.key]} ${B.scale.toUpperCase()}`], ['OCT', B.octave],
+      ['TUNE', (c.tune > 0 ? '+' : '') + c.tune], ['FLT', c.filter >= 1 ? 'OPEN' : Math.round(cutoff(c.filter)) + 'Hz'], ['LVL', pct(c.vol)], ['PAN', KPAGES[1][2].fmt(c.pan)]];
+    if (c.mute) info.push(['MUTED', '']); if (c.solo) info.push(['SOLO', '']);
+    $('#scrInfo').replaceChildren(...info.map(([k, v]) => el('span', null, (k + ' ' + v).trim())));
+    return;
+  }
   const p = pads[S.sel], d = p.buffer ? p.buffer.duration : 0, slot = S.sel % 16;
   $('#scrPad').textContent = `PAD ${padLabel(S.sel)} · ${(p.buffer ? p.name : 'Empty').toUpperCase()}`;
   const info = [['START', (p.start * d).toFixed(3) + 's'], ['END', (p.end * d).toFixed(3) + 's'], ['TUNE', (p.tune > 0 ? '+' : '') + p.tune],
@@ -535,8 +893,8 @@ function updateScreen() {
   if (p.mute) info.push(['MUTED', '']); if (p.solo) info.push(['SOLO', '']);
   $('#scrInfo').replaceChildren(...info.map(([k, v]) => el('span', null, (k + ' ' + v).trim())));
 }
-function drawWaveOn(cv, p, slices) {
-  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+function drawWaveOn(cv, p, slices, emptyMsg) {
+  const r = cv.getBoundingClientRect(), dpr = (cv.ownerDocument.defaultView || window).devicePixelRatio || 1;
   if (!r.width) return;
   cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -545,7 +903,7 @@ function drawWaveOn(cv, p, slices) {
   g.strokeStyle = '#14171b'; g.lineWidth = 1;
   for (let x = 0; x < W; x += W / 16) { g.beginPath(); g.moveTo(x + .5, 0); g.lineTo(x + .5, H); g.stroke(); }
   g.beginPath(); g.moveTo(0, mid + .5); g.lineTo(W, mid + .5); g.stroke();
-  if (!p.buffer) { g.fillStyle = '#777'; g.font = '12px ui-monospace,monospace'; g.textAlign = 'center'; g.fillText('EMPTY PAD — load or record a sound', W / 2, mid + 4); return; }
+  if (!p.buffer) { g.fillStyle = '#777'; g.font = '12px ui-monospace,monospace'; g.textAlign = 'center'; g.fillText(emptyMsg || 'EMPTY PAD — load or record a sound', W / 2, mid + 4); return; }
   const d = p.buffer.getChannelData(0), n = d.length, sx = p.start * W, ex = p.end * W;
   for (let x = 0; x < W; x++) {
     const a = Math.floor(x / W * n), b = Math.max(a + 1, Math.floor((x + 1) / W * n)), st = Math.max(1, Math.floor((b - a) / 64));
@@ -559,12 +917,16 @@ function drawWaveOn(cv, p, slices) {
     g.fillStyle = '#000'; g.font = 'bold 10px ui-monospace,monospace'; g.textAlign = 'center'; g.fillText(l, Math.round(x) + (l === 'S' ? 7 : -7), 11); g.textAlign = 'left';
   });
 }
-const drawWave = () => drawWaveOn($('#wave'), pads[S.sel]);
+const drawWave = () => {
+  if (!isInst(S.bank)) return drawWaveOn($('#wave'), pads[S.sel]);
+  const B = banks[S.bank], ins = insOf(S.bank), v = ins.get(INST.chordNotes(B, S.sel % 16)[0] + B.p.tune);
+  drawWaveOn($('#wave'), v ? {buffer: v.buf, start: 0, end: 1} : {buffer: null}, null, ins.loaded ? `${ins.name.toUpperCase()} — PLAY A PAD OR KEY` : `LOADING ${ins.name.toUpperCase()}…`);
+};
 (function waveDrag() {
   const cv = $('#wave'); let which = null;
   const frac = e => { const r = cv.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width, 0, 1); };
   const move = e => { const p = pads[S.sel], x = frac(e); if (which === 'start') p.start = Math.min(x, p.end - .002); else p.end = Math.max(x, p.start + .002); drawWave(); updateScreen(); };
-  cv.addEventListener('pointerdown', e => { const p = pads[S.sel]; if (!p.buffer) return; pushUndo(); const x = frac(e); which = Math.abs(x - p.start) <= Math.abs(x - p.end) ? 'start' : 'end'; cv.setPointerCapture(e.pointerId); move(e); });
+  cv.addEventListener('pointerdown', e => { const p = pads[S.sel]; if (!p.buffer || isInst(S.bank)) return; pushUndo(); const x = frac(e); which = Math.abs(x - p.start) <= Math.abs(x - p.end) ? 'start' : 'end'; cv.setPointerCapture(e.pointerId); move(e); });
   cv.addEventListener('pointermove', e => { if (which) move(e); });
   const up = () => { if (which) { which = null; previewPad(S.sel); dirty(); } };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
@@ -648,14 +1010,16 @@ function renderGrid() {
   $('#patBars').value = pat.bars;
   updPatLabel();
   if (S.stepEdit && selCell) showStepEditor(); else $('#stepEditor').hidden = true;
+  renderRoll();
 }
 let lastHead = -1;
 function setPlayhead(s) {
   if (lastHead >= 0) { headEls[lastHead].classList.remove('now'); for (let r = 0; r < 16; r++) cellEls[r][lastHead].classList.remove('now'); lastHead = -1; }
-  if (s < 0) { $('#scrMode').textContent = 'READY'; return; }
+  if (s < 0) { $('#scrMode').textContent = 'READY'; const ph = $('#rollPh'); if (ph) ph.style.display = 'none'; return; }
   const page = s >> 4;
   if (S.follow && page !== S.barPage) { S.barPage = page; renderGrid(); }
   if (page === S.barPage) { const c = s % 16; lastHead = c; headEls[c].classList.add('now'); for (let r = 0; r < 16; r++) cellEls[r][c].classList.add('now'); }
+  const ph = $('#rollPh'); if (ph) { ph.style.display = page === S.barPage ? 'block' : 'none'; ph.style.left = ((s % 16) / 16 * 100) + '%'; }
   $('#scrMode').textContent = `${S.seqRec ? '● REC' : '▶ PLAY'}  P${String(S.pat + 1).padStart(2, '0')}  ${page + 1}.${((s >> 2) % 4) + 1}.${(s % 4) + 1}`;
 }
 function updPatLabel() {
@@ -925,10 +1289,12 @@ function hslider(lbl, min, max, value, aria, onInput) {
 function renderMixer() {
   $$('#mixBanks .mini').forEach(b => setOn(b, +b.dataset.b === S.mixBank));
   const box = $('#mixStrips'); box.replaceChildren();
-  for (let s = 0; s < 16; s++) {
-    const i = S.mixBank * 16 + s, p = pads[i], name = `${padLabel(i)} ${p.name || 'empty'}`;
-    const st = el('div', 'strip-ch' + (i === S.sel ? ' sel' : ''));
-    st.append(el('div', 'no', padLabel(i)), el('div', 'nm', p.buffer ? p.name : '—'));
+  const instMix = isInst(S.mixBank);
+  if (instMix) box.appendChild(el('p', 'note', `Bank ${BANKS[S.mixBank]} is an instrument bank (${insOf(S.mixBank).name}), so it has one channel. Switch it to Drum Bank to mix its 16 pads.`));
+  for (let s = 0; s < (instMix ? 1 : 16); s++) {
+    const i = S.mixBank * 16 + s, p = instMix ? banks[S.mixBank].p : pads[i], name = instMix ? insOf(S.mixBank).name : `${padLabel(i)} ${p.name || 'empty'}`;
+    const st = el('div', 'strip-ch' + (i === S.sel || instMix ? ' sel' : ''));
+    st.append(el('div', 'no', instMix ? 'BANK ' + BANKS[S.mixBank] : padLabel(i)), el('div', 'nm', instMix ? insOf(S.mixBank).name : (p.buffer ? p.name : '—')));
     st.append(hslider('PAN', -100, 100, Math.round(p.pan * 100), name + ' pan', v => { p.pan = v / 100; dirty(); syncIfSel(i); }));
     st.append(hslider('REV', 0, 100, Math.round(p.sRev * 100), name + ' reverb send', v => { p.sRev = v / 100; dirty(); syncIfSel(i); }));
     st.append(hslider('DLY', 0, 100, Math.round(p.sDly * 100), name + ' delay send', v => { p.sDly = v / 100; dirty(); syncIfSel(i); }));
@@ -1007,6 +1373,7 @@ function onMidi(e) {
   if (type === 0xb0) { midiBind('cc', ch, d1, d2); return; }
   if (type !== 0x90 && type !== 0x80) return;
   if (midiBind('note', ch, d1, type === 0x90 ? d2 : 0)) return;
+  if (isInst(S.bank) && !mapping) { if (type === 0x90 && d2 > 0) kbDown(d1, d2 / 127, 'm' + d1); else kbUp('m' + d1); return; }
   if (type === 0x90 && d2 > 0) {
     if (mapping) { const slot = S.sel % 16; midiMap = midiMap.map(n => n === d1 ? -1 : n); midiMap[slot] = d1; setMapping(false); dirty(); toast(`MIDI note ${d1} → pad ${slot + 1} (any bank)`); tour.notify('map'); return; }
     const i = noteToPad(d1); if (i != null) { IO.padCh = ch; padDown(i, d2 / 127); }
@@ -1065,6 +1432,10 @@ function events(range) {
         ev.push({pad: i, pos: Math.max(0, at + s + (s % 2 ? S.swing : 0) + n.n), v: n.v, hold: holdSteps(p, i, s)});
       }
     }
+    for (const bk in (p.notes || {})) {
+      const b = +bk; if (!isInst(b)) continue;
+      for (const nt of p.notes[bk]) { const st = Math.floor(nt.s + 1e-6); ev.push({inst: b, n: nt.n, pos: at + nt.s + (st % 2 ? S.swing : 0), v: nt.v, len: nt.l}); }
+    }
   }
   ev.sort((a, b) => a.pos - b.pos);
   return {ev, total};
@@ -1073,7 +1444,13 @@ async function render(ev, total, solo) {
   const sd = stepDur(), len = total * sd, tail = 1 + Math.max(S.fx.revRet > 0 ? S.fx.revSize : 0, S.fx.dlyRet > 0 && S.fx.dlyFb > 0 ? 3 : 0);
   const sr = 44100, oc = new OfflineAudioContext(2, Math.ceil((len + tail) * sr), sr);
   const g = buildGraph(oc), reg = makeReg();
+  const instEv = ev.filter(e => e.inst != null && (solo == null || solo === 'i' + e.inst));
+  if (instEv.length) await Promise.all(instEv.map(e => insOf(e.inst).note(e.n + banks[e.inst].p.tune).catch(() => null)));
   for (const e of ev) {
+    if (e.inst != null) {
+      if (solo != null ? solo !== 'i' + e.inst : !instAudible(e.inst)) continue;
+      const t = e.pos * sd; instVoice(oc, g, reg, e.inst, e.n, t, e.v, t + e.len * sd); continue;
+    }
     if (solo != null ? e.pad !== solo : !audible(e.pad)) continue;
     if (!pads[e.pad].buffer) continue;
     const t = e.pos * sd; trigger(oc, g, reg, e.pad, t, e.v, pads[e.pad].mode !== 'oneshot' ? t + e.hold * sd : null);
@@ -1092,18 +1469,19 @@ async function doExport() {
   btn.disabled = true;
   try {
     if (what === 'midi') {
-      const notes = ev.map(e => ({tick: Math.round(e.pos * 24), dur: pads[e.pad].mode !== 'oneshot' ? Math.round(e.hold * 24) : 22, note: 36 + e.pad, vel: e.v}));
-      Codec.download(Codec.smf(notes, S.bpm, 96, 'BeatPad ' + tag), base + '.mid'); toast('Exported MIDI file (pads → notes 36–99, channel 10)');
+      const notes = ev.map(e => e.inst != null ? {tick: Math.round(e.pos * 24), dur: Math.max(1, Math.round(e.len * 24)), note: e.n, vel: e.v, ch: e.inst} : {tick: Math.round(e.pos * 24), dur: pads[e.pad].mode !== 'oneshot' ? Math.round(e.hold * 24) : 22, note: 36 + e.pad, vel: e.v});
+      Codec.download(Codec.smf(notes, S.bpm, 96, 'BeatPad ' + tag), base + '.mid'); toast('Exported MIDI file (drum pads → notes 36–99 on channel 10, instrument banks A–D on channels 1–4)');
     } else if (what === 'stems') {
-      const used = [...new Set(ev.map(e => e.pad))].filter(i => audible(i)).sort((a, b) => a - b), bufs = [];
+      const used = [...[...new Set(ev.filter(e => e.inst == null).map(e => e.pad))].filter(i => audible(i)).sort((a, b) => a - b), ...[...new Set(ev.filter(e => e.inst != null).map(e => e.inst))].filter(instAudible).map(b => 'i' + b)], bufs = [];
       for (let k = 0; k < used.length; k++) {
-        const i = used[k]; setStatus(`RENDERING STEM ${k + 1}/${used.length} · ${padLabel(i)}`, true);
+        const i = used[k]; setStatus(`RENDERING STEM ${k + 1}/${used.length} · ${typeof i === 'string' ? 'BANK ' + BANKS[+i.slice(1)] : padLabel(i)}`, true);
         bufs.push(await render(ev, total, i));
       }
       const L = Math.max(...bufs.map(b => b.length)); // pad every stem to the same length
       const files = bufs.map((b, k) => {
         const chs = DSP.chans(b).map(d => { const o = new Float32Array(L); o.set(d); return o; });
-        return {name: `${padLabel(used[k])}-${Codec.safeName(pads[used[k]].name)}.wav`, data: new Uint8Array(Codec.wav(DSP.makeBuffer(chs, b.sampleRate)))};
+        const u = used[k], nm = typeof u === 'string' ? `${BANKS[+u.slice(1)]}-instrument-${Codec.safeName(insOf(+u.slice(1)).name)}` : `${padLabel(u)}-${Codec.safeName(pads[u].name)}`;
+        return {name: `${nm}.wav`, data: new Uint8Array(Codec.wav(DSP.makeBuffer(chs, b.sampleRate)))};
       });
       setStatus('PACKING ZIP…', true);
       Codec.download(Codec.zip(files), base + '-stems.zip'); toast(`Exported ${files.length} stems (WAV, same length, line up at 0:00)`);
@@ -1166,6 +1544,7 @@ $$('.modal').forEach(m => {
     m.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== t.dataset.tab);
     if (m.id === 'editModal') { if (t.dataset.tab === 'chop') computeChop(); drawEdit(); }
     if (m.id === 'library' && t.dataset.tab === 'kits') renderKits();
+    if (m.id === 'library' && t.dataset.tab === 'inst') { $('#instBank').value = S.bank; renderInstList(); }
   }));
 });
 /* pop-up sizing: remember a size you drag, maximize button, double-click the title bar */
@@ -1190,7 +1569,7 @@ function redrawModal(m) { if (m.id === 'editModal' && !m.hidden) requestAnimatio
 let mapping = false;
 function setMapping(on) { mapping = on; setOn($('#btnMapKey'), on); setStatus(on ? `MAP: press a key or hit a MIDI pad for PAD ${(S.sel % 16) + 1} (Esc cancels)` : '', on); }
 const SHORTCUT_CODES = new Set(['Space']);
-document.addEventListener('keydown', e => {
+function onKeyDown(e) {
   if (!powered) { if ((e.code === 'Enter' || e.code === 'Space') && !$('#power').disabled && !(e.target.matches && e.target.matches('input,select,textarea'))) { e.preventDefault(); powerOn(); } return; }
   const t = e.target;
   const typing = t.matches && t.matches('input:not([type=range]):not([type=checkbox]),textarea,select');
@@ -1224,7 +1603,11 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Escape') { const m = openModalEl(); if (m) closeModal(m); return; }
   if (openModalEl()) return;
   if (keyBind(e, true)) return;
-  const slot = keyMap.findIndex(k => k.code === e.code);
+  if (isInst(S.bank) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    if (e.code === 'KeyZ' || e.code === 'KeyX') { e.preventDefault(); if (!e.repeat) shiftKbOct(e.code === 'KeyZ' ? -1 : 1); return; }
+    const off = QWERTY[e.code]; if (off != null) { e.preventDefault(); if (!e.repeat) kbDown(12 * (S.kbOct + 1) + off, .85, 'q' + e.code); return; }
+  }
+  const slot = isInst(S.bank) ? -1 : keyMap.findIndex(k => k.code === e.code);
   if (e.repeat) { if (slot >= 0 || e.code === 'Space') e.preventDefault(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.shiftKey && /^Digit[1-4]$/.test(e.code)) { e.preventDefault(); setBank(+e.code.slice(5) - 1); return; }
@@ -1233,8 +1616,10 @@ document.addEventListener('keydown', e => {
   if (onSlider) return;
   const sc = {BracketLeft: () => setPattern(S.pat - 1), BracketRight: () => setPattern(S.pat + 1), KeyN: toggleNR, KeyM: toggleMetro, KeyL: toggleFull, KeyT: tapTempo}[e.code];
   if (sc) { e.preventDefault(); sc(); }
-});
-document.addEventListener('keyup', e => { if (keyBind(e, false)) return; const slot = keyMap.findIndex(k => k.code === e.code); if (slot >= 0) padUp(S.bank * 16 + slot); });
+}
+document.addEventListener('keydown', onKeyDown);
+function onKeyUp(e) { if (keyBind(e, false)) return; if (liveNotes.has('q' + e.code)) { kbUp('q' + e.code); return; } const slot = keyMap.findIndex(k => k.code === e.code); if (slot >= 0) padUp(S.bank * 16 + slot); }
+document.addEventListener('keyup', onKeyUp);
 window.addEventListener('blur', () => { [...held.keys()].forEach(padUp); });
 function toggleNR() { S.nr = !S.nr; setOn($('#btnNR'), S.nr); if (!S.nr) [...held.keys()].forEach(i => { const h = held.get(i); if (h) h.next = null; }); setStatus(S.nr ? `NOTE REPEAT ${$('#nrRate').selectedOptions[0].text} — hold a pad` : 'NOTE REPEAT OFF'); tour.notify('nr'); notifyState(); }
 function toggleMetro() { S.metro = !S.metro; setOn($('#btnMetro'), S.metro); dirty(); notifyState(); }
@@ -1271,8 +1656,8 @@ defA('padprev', 'Select previous pad', 'Navigation', {press: () => selectStep(-1
 defA('padnext', 'Select next pad', 'Navigation', {press: () => selectStep(1)});
 defA('kpage', 'Next knob page', 'Navigation', {press: () => $('#btnKPage').click()});
 for (let j = 0; j < 3; j++) defA('k' + (j + 1), `Knob K${j + 1} (current page)`, 'Knobs & levels', {cont: true,
-  get: () => { const o = KPAGES[S.kpage][j]; return (pads[S.sel][o.k] - o.min) / (o.max - o.min); },
-  set: f => { const o = KPAGES[S.kpage][j]; pushUndoThrottled(); pads[S.sel][o.k] = +clamp(Math.round((o.min + f * (o.max - o.min)) / o.step) * o.step, o.min, o.max).toFixed(4); syncKnobs(); updateScreen(); dirty(); }});
+  get: () => { const o = KPAGES[S.kpage][j]; return (chan(S.sel)[o.k] - o.min) / (o.max - o.min); },
+  set: f => { const o = KPAGES[S.kpage][j]; pushUndoThrottled(); chan(S.sel)[o.k] = +clamp(Math.round((o.min + f * (o.max - o.min)) / o.step) * o.step, o.min, o.max).toFixed(4); syncKnobs(); updateScreen(); dirty(); }});
 defA('master', 'Master volume', 'Knobs & levels', {cont: true, get: () => S.master / 100, set: f => { S.master = Math.round(f * 100); $('#fader').value = S.master; $('#faderVal').textContent = S.master; if (G) G.master.gain.setTargetAtTime(masterLevel(), ctx.currentTime, .02); dirty(); }});
 defA('swing', 'Swing', 'Knobs & levels', {cont: true, get: () => S.swing / .3, set: f => { S.swing = clamp(f, 0, 1) * .3; syncSwing(); dirty(); }});
 defA('bpm', 'Tempo (40–240)', 'Knobs & levels', {cont: true, get: () => (S.bpm - 40) / 200, set: f => setBpm(40 + clamp(f, 0, 1) * 200)});
@@ -1556,10 +1941,10 @@ async function startRemote() {
     rmStatus('Ready — scan the code with your phone camera. Phone and computer can be on any network.');
   });
   peer.on('connection', conn => {
-    conn.held = new Set();
+    conn.held = new Set(); conn.rid = Math.random().toString(36).slice(2, 7);
     conn.on('open', () => { RM.conns.add(conn); sendState(conn); rmStatus(`${RM.conns.size} phone${RM.conns.size > 1 ? 's' : ''} connected`); toast('Phone remote connected'); });
     conn.on('data', d => onRemote(conn, d));
-    conn.on('close', () => { RM.conns.delete(conn); conn.held.forEach(i => padUp(i)); rmStatus(RM.conns.size ? `${RM.conns.size} phone(s) connected` : 'Phone disconnected — waiting for a phone…'); });
+    conn.on('close', () => { RM.conns.delete(conn); conn.held.forEach(i => padUp(i)); [...liveNotes.keys()].filter(k => k.startsWith('r' + conn.rid)).forEach(kbUp); rmStatus(RM.conns.size ? `${RM.conns.size} phone(s) connected` : 'Phone disconnected — waiting for a phone…'); });
     conn.on('error', () => {});
   });
   peer.on('disconnected', () => { if (RM.peer === peer && !peer.destroyed) peer.reconnect(); });
@@ -1579,12 +1964,16 @@ function onRemote(conn, d) {
     if (d.t === 'down') { conn.held.add(i); padDown(i, clamp(+d.v || 1, .05, 1)); } else { conn.held.delete(i); padUp(i); }
   } else if (d.t === 'act' && REMOTE_OK.has(d.a)) ACTIONS[d.a].press();
   else if (d.t === 'nr') setNR(!!d.on);
+  else if (d.t === 'kn') kbDown(int(d.n, 0, 127), clamp(+d.v || .8, .05, 1), 'r' + conn.rid + ':' + int(d.n, 0, 127), int(d.b, 0, 3));
+  else if (d.t === 'ko') kbUp('r' + conn.rid + ':' + int(d.n, 0, 127));
+  else if (d.t === 'oct') shiftKbOct(d.d > 0 ? 1 : -1);
   else if (d.t === 'bank') { /* phone browses banks on its own; nothing to change here */ }
 }
-function stateMsg() { return {t: 'state', bank: S.bank, names: pads.map(p => p.buffer ? p.name : ''), playing: isPlaying, rec: !!S.seqRec, nr: !!S.nr, metro: !!S.metro, bpm: S.bpm, pat: S.pat + 1}; }
+function stateMsg() { return {t: 'state', bank: S.bank, names: pads.map((p, i) => isInst(i >> 4) ? chordLabel(banks[i >> 4], i % 16) : (p.buffer ? p.name : '')), types: banks.map(B => B.type), insts: banks.map(B => B.type === 'inst' ? INST.displayName(B.inst) : ''), kbOct: S.kbOct, playing: isPlaying, rec: !!S.seqRec, nr: !!S.nr, metro: !!S.metro, bpm: S.bpm, pat: S.pat + 1}; }
 function sendState(conn) { try { conn.send(stateMsg()); } catch (_) {} }
 function notifyState() { if (!RM.conns.size) return; clearTimeout(stateTimer); stateTimer = setTimeout(() => { const m = stateMsg(); RM.conns.forEach(c => { try { c.send(m); } catch (_) {} }); }, 60); }
 function remoteHit(i, v) { if (!RM.conns.size) return; RM.conns.forEach(c => { try { c.send({t: 'hit', i, v}); } catch (_) {} }); }
+function remoteKeys(notes, on) { if (!RM.conns.size) return; RM.conns.forEach(c => { try { c.send({t: 'keys', n: notes, on}); } catch (_) {} }); }
 
 /* =========================================================
    ONBOARDING TOUR
@@ -1605,6 +1994,9 @@ const TOUR = [
   {t: '#patternBox', title: 'Patterns & Song mode', body: '16 patterns, each 1–4 bars. Switching patterns while playing waits for the current one to finish, like hardware. Turn on Song Mode to play the chain you build in the Song tab.'},
   {t: '#btnSeqRec', title: 'Record live', body: 'Arm Seq Record while playing and tap pads. With Quantize on, hits snap to the grid; turn it off to keep your exact timing. Undo removes a whole recording pass.'},
   {t: '#seq', title: 'Step sequencer', body: 'Click cells to add hits — brighter means louder. Step Edit lets you set each hit\'s velocity, nudge its timing and give it a chance to play (striped = chance). Double and Copy grow patterns fast. M mutes, S solos.'},
+  {t: '#btnBankMode', title: 'Instrument banks', body: 'Any bank can become an instrument instead of drum pads: press Drum Bank to switch, then Choose Instrument — pianos, guitars, strings, basses, synths, brass and more. Pads then play notes of the key and scale you pick (or whole chords).'},
+  {t: '#kbd', title: 'Keyboard & piano roll', body: 'Play the instrument on this keyboard, a MIDI keyboard, or your computer keys (A–; with Z/X for octave). On an instrument bank the sequencer becomes a piano roll: click to draw notes, drag to move or lengthen them.'},
+  {t: '.mod-tools', title: 'Pop out any module', body: 'Every module has these buttons on its top edge: the first moves it into its own window you can drag onto another display; the second (Chrome & Edge) floats it on top of other apps. BeatPad remembers where you put them.'},
   {t: '#btnMixer', title: 'Mixer · FX', body: 'Level, pan, mute, solo and reverb/delay sends for every pad, plus master EQ, reverb, tempo-synced delay, drive and bitcrush.'},
   {t: '#btnSettings', title: 'Hardware · Setup', body: 'Connect gear here: MIDI controllers (one-press pad learn, knob learn, pad lights, MPC Sample guide), any knob/button/key/gamepad/foot pedal assigned to any control, audio interfaces with monitoring and auto-start recording, and your phone as a wireless pad.'},
   {t: '#exportBox', title: 'Export', body: 'Render a pattern or the whole song as MP3 or WAV, export every pad as a separate stem (ZIP) for your other music software, or export a MIDI file. Rec Take records a live performance.'},
@@ -1634,7 +2026,8 @@ const tour = {
     card.style.width = cw + 'px'; const ch = card.offsetHeight;
     if (!this.el) { hole.classList.add('none'); hole.style.cssText = `left:${vw / 2}px;top:${vh / 2}px;width:0;height:0`; card.style.left = (vw - cw) / 2 + 'px'; card.style.top = Math.max(12, (vh - ch) / 2) + 'px'; return; }
     hole.classList.remove('none');
-    const r = this.el.getBoundingClientRect(), pd = 8, L = Math.max(4, r.left - pd), T = Math.max(4, r.top - pd);
+    let tgt = this.el; if (tgt.ownerDocument !== document) { const m = tgt.closest('.module'), st = m && POP.wins.get(m.dataset.mod); tgt = st ? st.stub : tgt; }
+    const r = tgt.getBoundingClientRect(), pd = 8, L = Math.max(4, r.left - pd), T = Math.max(4, r.top - pd);
     const W = Math.min(vw - 4, r.right + pd) - L, H = Math.min(vh - 4, r.bottom + pd) - T;
     hole.style.cssText = `left:${L}px;top:${T}px;width:${W}px;height:${H}px`;
     let top; if (T + H + 12 + ch < vh) top = T + H + 12; else if (T - 12 - ch > 0) top = T - 12 - ch; else top = vh - ch - 12;
@@ -1642,6 +2035,7 @@ const tour = {
   },
   notify(ev) { if (!this.active || TOUR[this.i].wait !== ev) return; const at = this.i; $('#tourTry').textContent = '✓ Nice!'; setTimeout(() => { if (this.active && this.i === at) this.next(); }, 800); },
 };
+$('#btnRestoreWins').onclick = restoreNext;
 $('#tourNext').onclick = () => tour.next(); $('#tourBack').onclick = () => tour.prev(); $('#tourSkip').onclick = () => tour.end();
 addEventListener('scroll', () => tour.place(), {passive: true, capture: true});
 let rz; addEventListener('resize', () => { tour.place(); clearTimeout(rz); rz = setTimeout(() => { drawWave(); if (!$('#editModal').hidden) drawEdit(); }, 80); });
@@ -1654,11 +2048,24 @@ function refreshAll() {
   $('#bpm').value = S.bpm; syncSwing(); $('#fader').value = S.master; $('#faderVal').textContent = Math.round(S.master);
   setOn($('#btnMetro'), S.metro); setOn($('#btnQuant'), S.quant); setOn($('#btnSong'), S.songMode); setOn($('#btnFull'), S.full); setOn($('#btnNR'), S.nr);
   applyFx(G); renderPads(); renderGrid(); renderSong(); select(S.sel, true); updUndo();
+  renderInstCtl(); renderKeyboard(true); renderRoll(); banks.forEach((B, b) => { if (B.type === 'inst') warmBank(b); });
   if (!$('#mixerModal').hidden) { renderMixer(); buildFx(); }
 }
 function syncSwing() { const v = Math.round(S.swing / .5 * 100); $('#swing').value = v; $('#swingVal').textContent = v + '%'; }
 
 $('#btnUndo').onclick = undo; $('#btnRedo').onclick = redo;
+/* instrument bank controls */
+INST.KEYS.forEach((k, i) => $('#instKey').appendChild(new Option(k, i)));
+Object.keys(INST.SCALES).forEach(k => $('#instScale').appendChild(new Option(k.toUpperCase(), k)));
+$('#btnBankMode').onclick = () => setBankType(S.bank, isInst(S.bank) ? 'drums' : 'inst');
+$('#btnPickInst').onclick = () => { $('#instSearch').value = ''; openModal('#library', 'inst'); };
+$('#instKey').onchange = e => { pushUndo(); banks[S.bank].key = +e.target.value; instChanged(); };
+$('#instScale').onchange = e => { pushUndo(); banks[S.bank].scale = e.target.value; instChanged(); };
+$('#instChords').onchange = e => { pushUndo(); banks[S.bank].chords = e.target.value; instChanged(); };
+$('#instOctDown').onclick = () => { banks[S.bank].octave = clamp(banks[S.bank].octave - 1, 0, 7); instChanged(); };
+$('#instOctUp').onclick = () => { banks[S.bank].octave = clamp(banks[S.bank].octave + 1, 0, 7); instChanged(); };
+$('#kbOctDown').onclick = () => shiftKbOct(-1); $('#kbOctUp').onclick = () => shiftKbOct(1);
+$('#instSearch').addEventListener('input', renderInstList);
 $('#btnLibrary').onclick = () => { fillPadSelect($('#libTarget'), S.sel); $('#kitBank').value = S.bank; openModal('#library'); renderLibrary(); };
 $('#libTarget').onchange = e => { const i = +e.target.value; if (i >> 4 !== S.bank) { S.bank = i >> 4; renderPads(); renderGrid(); } select(i); };
 $('#fsGo').onclick = fsSearch; $('#fsQuery').addEventListener('keydown', e => { if (e.key === 'Enter') fsSearch(); });
@@ -1695,13 +2102,13 @@ $('#btnSave').onclick = saveProject;
 $('#btnOpen').onclick = () => $('#fileProject').click();
 $('#fileProject').onchange = e => { const f = e.target.files[0]; if (f) openProject(f); e.target.value = ''; };
 $('#btnTour').onclick = () => tour.start();
-$('#btnRecSample').onclick = toggleMic;
-$('#btnLoadFile').onclick = () => $('#fileAudio').click();
+$('#btnRecSample').onclick = () => { if (!drumGuard()) toggleMic(); };
+$('#btnLoadFile').onclick = () => { if (!drumGuard()) $('#fileAudio').click(); };
 $('#fileAudio').onchange = e => { const f = e.target.files[0]; if (f) loadFileToPad(f, S.sel); e.target.value = ''; };
-$('#btnEdit').onclick = () => { fillEdit(); openModal('#editModal', 'pad'); };
-$('#btnChop').onclick = () => { $('#chopBank').value = (S.bank + 1) % 4; fillEdit(); openModal('#editModal', 'chop'); };
+$('#btnEdit').onclick = () => { if (drumGuard()) return; fillEdit(); openModal('#editModal', 'pad'); };
+$('#btnChop').onclick = () => { if (drumGuard()) return; $('#chopBank').value = (S.bank + 1) % 4; fillEdit(); openModal('#editModal', 'chop'); };
 $('#btnMapKey').onclick = () => setMapping(!mapping);
-$('#btnReverse').onclick = () => { pushUndo(); const p = pads[S.sel]; p.reverse = !p.reverse; setOn($('#btnReverse'), p.reverse); updateScreen(); previewPad(S.sel); };
+$('#btnReverse').onclick = () => { if (drumGuard()) return; pushUndo(); const p = pads[S.sel]; p.reverse = !p.reverse; setOn($('#btnReverse'), p.reverse); updateScreen(); previewPad(S.sel); };
 $$('#banks .bank').forEach(b => b.onclick = () => setBank(+b.dataset.b));
 $('#btnFull').onclick = toggleFull; $('#btnNR').onclick = toggleNR;
 $('#nrRate').onchange = e => { S.nrRate = +e.target.value; };
@@ -1732,7 +2139,7 @@ $('#btnClear').onclick = () => {
   const b = $('#btnClear');
   if (!clearArm) { b.textContent = 'Sure?'; clearArm = setTimeout(() => { clearArm = null; b.textContent = 'Clear'; }, 2500); return; }
   clearTimeout(clearArm); clearArm = null; b.textContent = 'Clear';
-  pushUndo(); patterns[S.pat].rows = {}; selCell = null; renderGrid(); dirty(); toast('Pattern cleared (Undo to restore)');
+  pushUndo(); patterns[S.pat].rows = {}; patterns[S.pat].notes = {}; selCell = null; renderGrid(); dirty(); toast('Pattern cleared (Undo to restore)');
 };
 undoOnce($('#seVel')); undoOnce($('#seNudge')); undoOnce($('#seProb'));
 $('#seVel').oninput = e => stepEdit('v', +e.target.value / 127);
@@ -1760,7 +2167,7 @@ $('#midiCh').onchange = e => { S.midiCh = +e.target.value; lsSet('midiCh', S.mid
 $('#midiClock').onchange = e => { S.clock = e.target.value; lsSet('clock', S.clock); };
 $('#btnResetKeys').onclick = () => { keyMap = defaultKeys(); renderPads(); updateScreen(); dirty(); toast('Keys reset to default'); };
 $('#btnResetMidi').onclick = () => { midiMap = defaultMidi(); dirty(); toast('MIDI map reset (notes 36–51)'); };
-$('#hcToggle').onchange = e => { document.body.classList.toggle('high-contrast', e.target.checked); lsSet('hc', e.target.checked ? '1' : ''); };
+$('#hcToggle').onchange = e => { document.body.classList.toggle('high-contrast', e.target.checked); lsSet('hc', e.target.checked ? '1' : ''); syncPopClasses(); };
 let newArm = null;
 $('#btnNew').onclick = async () => {
   const b = $('#btnNew');
@@ -1774,7 +2181,7 @@ try { $('#fsKey').value = lsGet('fskey') || ''; } catch (_) {}
    BOOT
    ========================================================= */
 async function loadDefaults() {
-  pads = Array.from({length: 64}, newPad); patterns = Array.from({length: 16}, () => newPattern(1));
+  pads = Array.from({length: 64}, newPad); patterns = Array.from({length: 16}, () => newPattern(1)); banks = Array.from({length: 4}, newBank); S.kbOct = 3;
   song = [{pat: 0, reps: 2}, {pat: 1, reps: 2}];
   keyMap = defaultKeys(); midiMap = defaultMidi(); S.bpm = 90; S.swing = .08; S.fx = defaultFx(); S.songMode = false; S.pat = 0; S.bank = 0; S.sel = 0;
   for (let b = 0; b < 4; b++) {
@@ -1795,10 +2202,10 @@ function bootProgress(msg, f) { $('#powerMsg').textContent = msg; $('#bootBar').
    WORKSPACE LAYOUT — movable modules ("Organize Workstation")
    ========================================================= */
 const ZONES = ['top', 'left', 'center', 'right', 'wide', 'bottom'];
-const MODS = ['display', 'sample', 'padctl', 'master', 'pads', 'tempo', 'pattern', 'sequence', 'export', 'seq'];
+const MODS = ['display', 'sample', 'padctl', 'master', 'pads', 'tempo', 'pattern', 'sequence', 'export', 'seq', 'keys'];
 const DEFAULT_LAYOUT = {
-  wide: {top: [], left: ['sample', 'padctl', 'master'], center: ['pads'], right: ['tempo', 'pattern', 'sequence', 'export'], wide: ['display', 'seq'], bottom: []},
-  std: {top: ['display'], left: ['sample', 'padctl', 'master'], center: ['pads'], right: ['tempo', 'pattern', 'sequence', 'export'], wide: ['seq'], bottom: []},
+  wide: {top: [], left: ['sample', 'padctl', 'master'], center: ['pads'], right: ['tempo', 'pattern', 'sequence', 'export'], wide: ['display', 'keys', 'seq'], bottom: []},
+  std: {top: ['display'], left: ['sample', 'padctl', 'master'], center: ['pads'], right: ['tempo', 'pattern', 'sequence', 'export'], wide: ['seq'], bottom: ['keys']},
 };
 const layoutKey = () => innerWidth >= 1500 ? 'wide' : 'std';
 let curLayout = null, organizing = false;
@@ -1814,12 +2221,12 @@ function readLayout(k) {
 function applyLayout(force) {
   const k = layoutKey(); if (k === curLayout && !force) return;
   curLayout = k; const l = readLayout(k);
-  ZONES.forEach(z => l[z].forEach(id => zoneEl(z).appendChild(modEl(id))));
+  ZONES.forEach(z => l[z].forEach(id => { const n = POP.wins.has(id) ? POP.wins.get(id).stub : modEl(id); if (n) zoneEl(z).appendChild(n); }));
   $('#orgSize').textContent = k === 'wide' ? 'wide screens (1500 px and up)' : 'standard screens';
-  requestAnimationFrame(() => { drawWave(); tour.place(); });
+  requestAnimationFrame(() => { drawWave(); renderKeyboard(true); tour.place(); });
 }
 function saveLayout() {
-  const l = {}; ZONES.forEach(z => { l[z] = [...zoneEl(z).querySelectorAll(':scope > .module')].map(m => m.dataset.mod); });
+  const l = {}; ZONES.forEach(z => { l[z] = [...zoneEl(z).querySelectorAll(':scope > .module, :scope > .mod-stub')].map(m => m.dataset.mod || m.dataset.stub); });
   lsSet('layout.' + curLayout, JSON.stringify(l));
 }
 function setOrganize(on) {
@@ -1831,7 +2238,8 @@ function setOrganize(on) {
   const zoneAt = (x, y) => ZONES.map(zoneEl).find(z => { const r = z.getBoundingClientRect(); return r.width && x >= r.left - 12 && x <= r.right + 12 && y >= r.top - 12 && y <= r.bottom + 12; });
   ws.addEventListener('pointerdown', e => {
     if (!organizing || e.button > 0) return;
-    const m = e.target.closest('.module'); if (!m) return;
+    const m = e.target.closest('.module, .mod-stub'); if (!m) return;
+    if (m.classList.contains('mod-stub')) m.dataset.title = m.dataset.title || m.querySelector('.ms-t').textContent;
     e.preventDefault();
     const r = m.getBoundingClientRect(), gw = Math.min(r.width, 420), gh_ = Math.min(r.height, 160);
     const ph = el('div', 'placeholder'); ph.style.height = Math.min(r.height, 260) + 'px';
@@ -1876,6 +2284,159 @@ addEventListener('resize', () => applyLayout());
 if (window.ResizeObserver) new ResizeObserver(() => drawWave()).observe($('#wave'));
 
 /* =========================================================
+   POP-OUT MODULES — move any module into its own window (multi-display) or a floating window
+   ========================================================= */
+const POP = {wins: new Map(), pending: [], screens: null};
+popDocs = () => [...POP.wins.values()].map(r => r.doc);
+const canPopWin = () => !matchMedia('(max-width: 860px)').matches && !/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+const canFloat = () => 'documentPictureInPicture' in window;
+function popState() { try { const v = JSON.parse(lsGet('pops') || '{}'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }
+function savePopState(st) { lsSet('pops', JSON.stringify(st)); }
+const ICON_WIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="2" width="9" height="8" rx="1.5"/><path d="M11 13H3.5A1.5 1.5 0 0 1 2 11.5V6"/></svg>';
+const ICON_PIN = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><rect x="8" y="8" width="5" height="4" rx=".8" style="fill:currentColor;stroke:none"/></svg>';
+function addModTools() {
+  $$('.module').forEach(m => {
+    if (m.querySelector(':scope > .mod-tools')) return;
+    const t = el('div', 'mod-tools'), title = m.dataset.title;
+    const b1 = el('button', 'modbtn'); b1.innerHTML = ICON_WIN; b1.title = `Pop out ${title} to its own window`; b1.setAttribute('aria-label', b1.title); b1.dataset.pop = 'win';
+    t.appendChild(b1);
+    if (canFloat()) { const b2 = el('button', 'modbtn'); b2.innerHTML = ICON_PIN; b2.title = `Float ${title} on top of other windows`; b2.setAttribute('aria-label', b2.title); b2.dataset.pop = 'float'; t.appendChild(b2); }
+    t.addEventListener('click', e => { const b = e.target.closest('.modbtn'); if (b) popOut(m.dataset.mod, b.dataset.pop); });
+    m.prepend(t);
+  });
+}
+function makeStub(id, title) {
+  const s = el('div', 'mod-stub'); s.dataset.stub = id;
+  const show = el('button', 'mini', 'Show window'), back = el('button', 'mini blue', 'Bring back');
+  show.onclick = () => { const r = POP.wins.get(id); if (r) { try { r.w.focus(); } catch (_) {} } };
+  back.onclick = () => popIn(id);
+  s.append(el('span', 'ms-ic', '⧉'), el('span', 'ms-t', `${title} is in its own window`), el('span', 'sp'), show, back);
+  return s;
+}
+function openWin(id, mode) {
+  const m = modEl(id); if (!m) return null;
+  const geo = (popState()[id] || {}).geo, r = m.getBoundingClientRect();
+  const w = Math.round(geo && geo.w || Math.max(380, r.width + 48)), h = Math.round(geo && geo.h || Math.max(260, r.height + 110));
+  let feat = `popup=yes,width=${w},height=${h}`;
+  if (geo && geo.x != null && geo.y != null) feat += `,left=${Math.round(geo.x)},top=${Math.round(geo.y)}`;
+  return window.open('', 'beatpad-' + id, feat);
+}
+async function attachWin(id, w, mode) {
+  const m = modEl(id); if (!m || m.classList.contains('mod-stub')) return false;
+  const d = w.document, title = m.dataset.title;
+  try { d.head.replaceChildren(); d.body.replaceChildren(); } catch (_) {}
+  d.title = `BeatPad — ${title}`;
+  const meta = d.createElement('meta'); meta.name = 'viewport'; meta.content = 'width=device-width, initial-scale=1'; d.head.appendChild(meta);
+  const link = d.createElement('link'); link.rel = 'stylesheet'; link.href = new URL('css/style.css', location.href).href;
+  const loaded = new Promise(res => { link.onload = res; link.onerror = res; setTimeout(res, 2000); });
+  d.head.appendChild(link);
+  const ic = d.createElement('link'); ic.rel = 'icon'; ic.href = new URL('icons/icon-192.png', location.href).href; d.head.appendChild(ic);
+  d.body.className = 'popwin';
+  const ch = d.createElement('main'); ch.className = 'chassis pop-chassis';
+  const bar = d.createElement('div'); bar.className = 'pop-bar';
+  bar.innerHTML = '<span class="logo">BEAT<b>PAD</b></span><span class="pop-title"></span><span class="sp"></span><button class="hw sm pop-back">⇱ Return to workstation</button>';
+  bar.querySelector('.pop-title').textContent = title + (mode === 'float' ? ' · floating' : '');
+  const slot = d.createElement('div'); slot.className = 'pop-slot';
+  ch.append(bar, slot); d.body.appendChild(ch);
+  await loaded;
+  const stub = makeStub(id, title); m.replaceWith(stub); slot.appendChild(m);
+  const rec = {id, w, doc: d, mode, stub, chassis: ch, closing: false};
+  POP.wins.set(id, rec);
+  bar.querySelector('.pop-back').onclick = () => popIn(id);
+  d.addEventListener('keydown', onKeyDown); d.addEventListener('keyup', onKeyUp);
+  w.addEventListener('resize', () => { requestAnimationFrame(() => { drawWave(); renderKeyboard(); }); savePopGeo(rec); });
+  w.addEventListener('pagehide', () => { if (POP.wins.get(id) === rec) popIn(id, true); });
+  rec.timer = setInterval(() => savePopGeo(rec), 2000);
+  const st = popState(); st[id] = Object.assign(st[id] || {}, {open: true, mode}); savePopState(st);
+  POP.pending = POP.pending.filter(x => x !== id);
+  afterPopChange();
+  return true;
+}
+function savePopGeo(rec) {
+  if (rec.closing) return;
+  try {
+    const w = rec.w, st = popState(), cur = st[rec.id] || {};
+    cur.geo = rec.mode === 'float' ? {w: w.innerWidth, h: w.innerHeight} : {x: w.screenX, y: w.screenY, w: w.outerWidth, h: w.outerHeight};
+    st[rec.id] = cur; savePopState(st);
+  } catch (_) {}
+}
+async function popOut(id, mode = 'win') {
+  if (POP.wins.has(id)) { try { POP.wins.get(id).w.focus(); } catch (_) {} return true; }
+  if (!canPopWin()) { toast('Pop-out windows need a computer — on phones, use the phone remote instead'); return false; }
+  let w = null;
+  if (mode === 'float' && canFloat()) {
+    const cur = [...POP.wins.values()].find(r => r.mode === 'float'); if (cur) popIn(cur.id);
+    const geo = (popState()[id] || {}).geo, r = modEl(id).getBoundingClientRect();
+    try { w = await documentPictureInPicture.requestWindow({width: Math.round(geo && geo.w || Math.max(360, r.width + 40)), height: Math.round(geo && geo.h || Math.max(240, r.height + 100))}); }
+    catch (e) { toast("Couldn't open a floating window here — opening a normal window instead"); mode = 'win'; }
+  } else mode = 'win';
+  if (!w) w = openWin(id, mode);
+  if (!w) { toast('Your browser blocked the window — allow pop-ups for this site, then try again'); return false; }
+  const ok = await attachWin(id, w, mode);
+  if (ok && mode === 'win') askScreens();
+  if (ok) toast(`${POP.wins.get(id).doc.querySelector('.module').dataset.title} popped out — drag its window anywhere, even onto another display`);
+  tour.notify('pop');
+  return ok;
+}
+function popIn(id, fromClose) {
+  const rec = POP.wins.get(id); if (!rec) return;
+  if (!fromClose) savePopGeo(rec);
+  POP.wins.delete(id); clearInterval(rec.timer); rec.closing = true;
+  const m = rec.doc.querySelector(`.module[data-mod="${id}"]`);
+  if (m && rec.stub.isConnected) rec.stub.replaceWith(m); else if (m) zoneEl('center').appendChild(m);
+  if (!fromClose) { try { rec.w.close(); } catch (_) {} }
+  const st = popState(); if (st[id]) { st[id].open = false; savePopState(st); }
+  afterPopChange();
+}
+function afterPopChange() {
+  syncPopClasses(); renderRestoreBtn();
+  requestAnimationFrame(() => { drawWave(); renderKeyboard(true); renderRoll(); tour.place(); });
+}
+function syncPopClasses() {
+  const hc = document.body.classList.contains('high-contrast');
+  POP.wins.forEach(r => { r.doc.body.classList.toggle('high-contrast', hc); r.chassis.classList.toggle('off', !powered); });
+}
+function renderRestoreBtn() {
+  const b = $('#btnRestoreWins'); if (!b) return;
+  b.hidden = !POP.pending.length; b.textContent = `Restore windows (${POP.pending.length})`;
+}
+/* Reopen the windows from last time. One click may only open one window in some browsers; the rest wait on the Restore button. */
+async function restorePops() {
+  if (!canPopWin()) return;
+  const st = popState(), ids = Object.keys(st).filter(id => st[id] && st[id].open && MODS.includes(id) && !POP.wins.has(id));
+  if (!ids.length) return;
+  const opened = [];
+  ids.filter(id => st[id].mode !== 'float').forEach(id => { const w = openWin(id, 'win'); if (w) opened.push([id, w]); else POP.pending.push(id); });
+  ids.filter(id => st[id].mode === 'float').forEach(id => POP.pending.push(id));
+  for (const [id, w] of opened) await attachWin(id, w, 'win');
+  renderRestoreBtn();
+  if (POP.pending.length) toast(`${POP.pending.length} window${POP.pending.length > 1 ? 's were' : ' was'} held back by the browser — press "Restore windows" at the top to reopen ${POP.pending.length > 1 ? 'them' : 'it'}`);
+  else toast('Your pop-out windows are back where you left them');
+}
+async function restoreNext() {
+  const id = POP.pending[0]; if (!id) return;
+  const st = popState(), mode = st[id] && st[id].mode === 'float' ? 'float' : 'win';
+  POP.pending.shift();
+  const ok = await popOut(id, mode); if (!ok) POP.pending.unshift(id);
+  renderRestoreBtn();
+}
+async function askScreens() {
+  if (!('getScreenDetails' in window) || POP.screens || lsGet('screensAsked')) return;
+  lsSet('screensAsked', '1');
+  try { POP.screens = await window.getScreenDetails(); toast('BeatPad will reopen pop-out windows on the same displays next time'); } catch (_) {}
+}
+(function initScreens() {
+  if (!('getScreenDetails' in window) || !navigator.permissions) return;
+  navigator.permissions.query({name: 'window-management'}).then(p => { if (p.state === 'granted') window.getScreenDetails().then(s => { POP.screens = s; }).catch(() => {}); }).catch(() => {});
+})();
+addEventListener('pagehide', () => POP.wins.forEach(r => { r.closing = true; clearInterval(r.timer); try { r.w.close(); } catch (_) {} }));
+function updLeds() {
+  const cls = {'st-play': isPlaying, 'st-rec': !!(S.seqRec || micState !== 'idle' || takeRec), 'st-metro': !!S.metro};
+  [$('#chassis'), ...[...POP.wins.values()].map(r => r.chassis)].forEach(c => { if (c) for (const k in cls) c.classList.toggle(k, cls[k]); });
+}
+setInterval(updLeds, 150);
+
+/* =========================================================
    POWER
    ========================================================= */
 let powered = false, everPowered = false;
@@ -1885,7 +2446,8 @@ function chime() {
 async function powerOn() {
   if (powered || $('#power').disabled) return;
   try { initAudio(); await ctx.resume(); } catch (e) { return; }
-  powered = true; $('#chassis').classList.remove('off'); $('#power').setAttribute('aria-checked', 'true');
+  powered = true; $('#chassis').classList.remove('off'); $('#power').setAttribute('aria-checked', 'true'); syncPopClasses();
+  if (!POP.restored) { POP.restored = true; restorePops(); }
   chime(); setStatus('BEATPAD SP-16 · READY');
   ORDER.forEach((slot, k) => setTimeout(() => flashPad(S.bank * 16 + slot, .7), 120 + ((3 - (k >> 2)) + (k % 4)) * 45));
   requestAnimationFrame(() => drawWave());
@@ -1896,14 +2458,14 @@ function powerOff() {
   stop(); if (micState !== 'idle') toggleMic(); if (takeRec) toggleTake(); [...held.keys()].forEach(padUp);
   if (organizing) setOrganize(false); if (tour.active) tour.end();
   const m = openModalEl(); if (m) closeModal(m);
-  powered = false; $('#chassis').classList.add('off'); $('#power').setAttribute('aria-checked', 'false');
+  powered = false; $('#chassis').classList.add('off'); $('#power').setAttribute('aria-checked', 'false'); syncPopClasses(); [...liveNotes.keys()].forEach(noteOffLive);
   $('#powerMsg').textContent = 'Powered off'; $('#bootBar').style.width = '0%';
   setTimeout(() => { if (!powered && ctx) ctx.suspend(); }, 250);
 }
 $('#power').onclick = () => powered ? powerOff() : powerOn();
 $('#offVeil').addEventListener('click', powerOn);
 async function boot() {
-  applyLayout(true); bootProgress('Initializing…', .05);
+  addModTools(); applyLayout(true); bootProgress('Initializing…', .05);
   if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) $('#bootHint').hidden = false;
   loadBinds();
   buildPads(); buildGrid(); meterLoop();
@@ -1922,6 +2484,6 @@ async function boot() {
 }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden && saveTimer) { clearTimeout(saveTimer); autosave(); } });
-window.BeatPad = {get state() { return {S, pads, patterns, song, midiMap, IO, AIO, micState, inp: !!inp, remotes: RM.conns.size, remoteId: RM.id}; }, play, stop, padDown, padUp, setBank, setPattern, undo, redo, events, onMidi: e => onMidi(e), get isPlaying() { return isPlaying; }, get audio() { return {ctx, G}; }, get powered() { return powered; }, powerOn, powerOff, applyLayout};
+window.BeatPad = {get state() { return {S, pads, patterns, song, midiMap, IO, AIO, micState, inp: !!inp, remotes: RM.conns.size, remoteId: RM.id}; }, play, stop, padDown, padUp, setBank, setPattern, undo, redo, events, onMidi: e => onMidi(e), get isPlaying() { return isPlaying; }, get audio() { return {ctx, G}; }, get powered() { return powered; }, powerOn, powerOff, applyLayout, get banks() { return banks; }, setBankType, loadInstrument, kbDown, kbUp, popOut, popIn, get pops() { return POP; }, restorePops};
 boot();
 })();

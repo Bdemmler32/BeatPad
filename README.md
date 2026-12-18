@@ -9,6 +9,19 @@ An MPC-style sampler and beat maker that runs entirely in the browser. It needs 
 - **Keyboard and MIDI mapping**: select a pad, press **Map Key/MIDI**, then press a key or hit a controller pad. Defaults are `Z X C V / A S D F / Q W E R / 1 2 3 4` and MIDI notes 36–51.
 - **Note Repeat** in 1/4 to 1/32, including triplets. It follows the grid while playing.
 
+### Instruments, keyboard & piano roll
+- **Any bank can be an instrument.** Press *Drum Bank* to switch it to *Instrument Bank*, then *Choose Instrument* (or Library → Instruments). There are 8 built-in synths that work offline (keys, e-piano, organ, plucked guitar, bass, pad, bell, lead) and the 128 General MIDI instruments (piano, guitars, strings, brass, choir, synths…). Each GM instrument downloads once on first use, then it's cached for offline use.
+- On an instrument bank the 16 pads play notes of the key and scale you choose, or whole triads/7th chords. Octave buttons shift them.
+- **Keyboard module**: play it with a mouse or touch (slide for glissando), a MIDI keyboard, or your computer keys (A W S E D F T G Y H U J K O L P ; with Z/X for octave). On a drum bank it plays the selected pad at any pitch.
+- **Piano roll**: on an instrument bank the sequencer becomes a piano roll. Click to add a note, drag to move it, drag its right edge to lengthen it, click to delete. Live playing records into it while Seq Record is on.
+- Exports include instruments: the mix, a stem per instrument bank, and the MIDI file (instrument banks A–D on MIDI channels 1–4, drums on 10). MIDI out sends instrument banks on channels 1–4 too.
+- The phone remote has a **Keys** view (Pads / Keys switch) that plays the bank the phone is on.
+
+### Pop-out modules (multi-display)
+- Hover any module: the top-right buttons move it into **its own window** (drag it to another monitor) or, in Chrome/Edge, a **floating window** that stays on top of other apps. *Return to workstation* or *Bring back* puts it back.
+- BeatPad remembers which modules were popped out and where. When you power on next time it reopens them. In Chrome/Edge, allow the "window management" prompt so windows go back to the right display. If the browser holds a window back, use the *Restore windows* button in the header.
+- Pop-outs are for computers; on phones use the phone remote.
+
 ### Sequencing
 - **16 patterns**, each 1–4 bars. A pattern you pick while the beat is playing switches in when the current one ends.
 - **Song mode**: chain patterns with a repeat count for each step.
@@ -115,6 +128,8 @@ Mic access, MIDI, the phone remote, offline mode and app installation all need H
 When you change any file, bump `VERSION` in `sw.js` so installed copies update.
 
 ## Licensing notes
+- General MIDI instruments are streamed from the MIDI.js Soundfonts project (FluidR3_GM by Frank Wen, Creative Commons Attribution 3.0). Built-in synth instruments are generated in the browser.
+
 - Sounds from Freesound keep their own Creative Commons licenses. Credit the creators when you publish.
 - lamejs is LGPL-3.0 and is included as a separate, unmodified file. PeerJS and qrcode-generator are MIT-licensed.
 - Web MIDI and choosing an output device work in Chromium browsers (Chrome, Edge, Opera) on a computer. Game controllers, audio input and the phone remote work in all modern browsers.

@@ -28,6 +28,7 @@
        <button class="hw sm" id="btnSave">Save</button>
        <button class="hw sm" id="btnOpen">Open</button>
        <button class="hw sm" id="btnTour" title="Replay the tour">Help</button>
+       <button class="hw sm orange" id="btnRestoreWins" hidden title="Reopen the module windows from your last session">Restore windows</button>
        <button class="hw sm" id="btnOrganize" aria-pressed="false" title="Drag modules to rearrange the workstation">Organize</button>
      </nav>
      <div class="pwr-wrap">
@@ -83,6 +84,23 @@
          <div class="row">
            <button class="hw blue" id="btnFull" aria-pressed="false">Full<br>Level</button>
            <button class="hw blue" id="btnNR" aria-pressed="false">Note<br>Repeat</button>
+         </div>
+         <div class="row">
+           <button class="hw blue" id="btnBankMode" aria-pressed="false" title="Switch this bank between drum pads and an instrument">Drum<br>Bank</button>
+           <button class="hw orange" id="btnPickInst" title="Choose an instrument (piano, guitar, strings…)">Choose<br>Instrument</button>
+         </div>
+         <div class="instctl" id="instCtl" hidden>
+           <div class="patlcd" id="instName">INSTRUMENT</div>
+           <div class="row">
+             <select id="instKey" class="lcdsel" aria-label="Key"></select>
+             <select id="instScale" class="lcdsel" aria-label="Scale"></select>
+           </div>
+           <div class="patrow">
+             <button class="hw sq" id="instOctDown" aria-label="Pads down an octave">−</button>
+             <div class="patlcd" id="instOctLbl">OCT 3</div>
+             <button class="hw sq" id="instOctUp" aria-label="Pads up an octave">+</button>
+           </div>
+           <select id="instChords" class="lcdsel" aria-label="Chords"><option value="off">PADS PLAY NOTES</option><option value="triad">PADS PLAY TRIADS</option><option value="7th">PADS PLAY 7TH CHORDS</option></select>
          </div>
          <select id="nrRate" class="lcdsel" aria-label="Note repeat rate">
            <option value="1">1/4</option><option value="0.5">1/8</option><option value="0.3333333">1/8 T</option>
@@ -169,6 +187,18 @@
          </div>
        </section>
 </div>
+<div class="module" data-mod="keys" data-title="Keyboard">
+<section class="sect kbd-sect" aria-label="Keyboard">
+  <div class="st">Keyboard</div>
+  <div class="kb-top">
+    <button class="hw sq" id="kbOctDown" aria-label="Keyboard octave down">◀</button>
+    <div class="patlcd" id="kbLbl">OCT 3</div>
+    <button class="hw sq" id="kbOctUp" aria-label="Keyboard octave up">▶</button>
+  </div>
+  <div class="kbd" id="kbd" role="group" aria-label="Piano keyboard"></div>
+  <p class="hint kb-hint">Plays the current instrument bank — or, on a drum bank, the selected pad at any pitch. Computer keys A–; play notes and Z/X change octave when an instrument bank is selected.</p>
+</section>
+</div>
 <div class="module" data-mod="seq" data-title="Sequencer">
 <section class="seq" id="seq" aria-label="Sequencer">
      <div class="seq-head">
@@ -186,7 +216,12 @@
        </div>
      </div>
      <div id="patPane">
-       <div class="grid-wrap"><div class="grid" id="grid"></div></div>
+       <div class="grid-wrap" id="seqGridWrap"><div class="grid" id="grid"></div></div>
+       <div class="roll-wrap" id="rollWrap" hidden>
+         <div class="roll-head" id="rollHead"></div>
+         <div class="roll-scroll" id="rollScroll"><div class="roll-keys" id="rollKeys"></div><div class="roll" id="roll"><div class="roll-ph" id="rollPh"></div></div></div>
+         <p class="hint">Piano roll: click to add a note and drag to set its length · drag a note to move it · drag its right edge to resize · click a note to delete it · Quantize sets the grid</p>
+       </div>
        <div class="stepedit" id="stepEditor" hidden>
          <b id="seLbl">—</b>
          <label>Velocity <input type="range" id="seVel" min="1" max="127"><span class="chip" id="seVelV"></span></label>
@@ -230,6 +265,7 @@
     <div class="sheet-head"><h2 id="libTitle">Sound Library</h2><button class="x" data-close aria-label="Close">✕</button></div>
     <div class="tabs" role="tablist">
       <button class="tab on" data-tab="kit">Sounds</button>
+      <button class="tab" data-tab="inst">Instruments</button>
       <button class="tab" data-tab="kits">Kits</button>
       <button class="tab" data-tab="fs">Freesound</button>
       <button class="tab" data-tab="url">From URL</button>
@@ -237,6 +273,12 @@
     <div class="sheet-body">
       <div class="target">Load into <select id="libTarget" aria-label="Target pad"></select></div>
       <div data-pane="kit"><div id="libList"></div></div>
+      <div data-pane="inst" hidden>
+        <div class="field"><input id="instSearch" placeholder="Search: piano, guitar, strings, bass, synth…" aria-label="Search instruments"></div>
+        <div class="target">Load into bank <select id="instBank" aria-label="Instrument bank"><option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option></select></div>
+        <div id="instList"></div>
+        <p class="note">Built-in instruments are synthesized in your browser and work offline. The others are the 128 General MIDI instruments from the FluidR3 soundfont (Creative Commons Attribution 3.0, via the MIDI.js soundfonts project); each downloads once on first use and is then cached for offline use.</p>
+      </div>
       <div data-pane="kits" hidden>
         <div class="grp">Starter kits</div>
         <div id="starterKits"></div>
@@ -450,6 +492,7 @@
 <script src="js/dsp.js"></script>
 <script src="js/codec.js"></script>
 <script src="js/store.js"></script>
+<script src="js/instruments.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
