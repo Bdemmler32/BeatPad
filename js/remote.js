@@ -4,7 +4,7 @@
 const $ = s => document.querySelector(s);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const ORDER = [12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3];
-let conn = null, peer = null, bank = 0, names = Array(64).fill(''), st = {}, wake = null, retry = 0;
+let conn = null, peer = null, bank = 0, bankSet = false, names = Array(64).fill(''), st = {}, wake = null, retry = 0;
 const padEls = [];
 
 function opts() {
@@ -15,7 +15,7 @@ function opts() {
 function send(m) { if (conn && conn.open) try { conn.send(m); } catch (_) {} }
 function buildUI() {
   const bk = $('#banks');
-  'ABCD'.split('').forEach((L, b) => { const x = document.createElement('button'); x.className = 'b'; x.textContent = L; x.onclick = () => { bank = b; render(); }; bk.appendChild(x); });
+  'ABCD'.split('').forEach((L, b) => { const x = document.createElement('button'); x.className = 'b'; x.textContent = L; x.onclick = () => { bank = b; bankSet = true; render(); }; bk.appendChild(x); });
   const wrap = $('#pads');
   ORDER.forEach(slot => {
     const p = document.createElement('button'); p.className = 'pad'; p.innerHTML = '<span class="n"></span><span class="nm"></span>';
@@ -54,7 +54,8 @@ function onData(d) {
   if (d.t === 'state') {
     if (Array.isArray(d.names) && d.names.length === 64) names = d.names.map(n => String(n || '').slice(0, 24));
     st = {playing: !!d.playing, rec: !!d.rec, nr: !!d.nr, metro: !!d.metro, bpm: clamp(+d.bpm || 0, 0, 999) | 0, pat: clamp(+d.pat || 1, 1, 16) | 0};
-    if (!st.seenBank) { bank = clamp(+d.bank || 0, 0, 3) | 0; st.seenBank = true; }
+    // Start on the computer's bank once; after that the phone keeps its own bank choice.
+    if (!bankSet) { bank = clamp(+d.bank || 0, 0, 3) | 0; bankSet = true; }
     render();
   } else if (d.t === 'hit') { const i = +d.i; if (i >> 4 === bank) flash(i % 16, clamp(+d.v || 1, 0, 1)); }
 }
