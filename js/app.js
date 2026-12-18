@@ -1154,7 +1154,7 @@ let lastFocus = null;
 function openModal(id, tab) {
   const m = $(id); lastFocus = document.activeElement; m.hidden = false;
   if (tab) { const t = m.querySelector(`.tab[data-tab="${tab}"]`); if (t) t.click(); }
-  const f = m.querySelector('.x'); if (f) f.focus();
+  const f = m.querySelector('.x:not(.mxbtn)'); if (f) f.focus();
 }
 function closeModal(m) { m.hidden = true; if (fsAudio) fsAudio.pause(); if (lastFocus && lastFocus.focus) lastFocus.focus(); }
 const openModalEl = () => $$('.modal').find(m => !m.hidden);
@@ -1168,6 +1168,25 @@ $$('.modal').forEach(m => {
     if (m.id === 'library' && t.dataset.tab === 'kits') renderKits();
   }));
 });
+/* pop-up sizing: remember a size you drag, maximize button, double-click the title bar */
+$$('.modal').forEach(m => {
+  const sh = m.querySelector('.sheet'), head = m.querySelector('.sheet-head'), x = head.querySelector('.x');
+  const wrap = el('div', 'hbtns'), mx = el('button', 'x mxbtn', '⤢'); mx.title = 'Maximize'; mx.setAttribute('aria-label', 'Maximize panel');
+  x.replaceWith(wrap); wrap.append(mx, x);
+  const key = 'size.' + m.id;
+  const setMax = on => { sh.classList.toggle('max', on); mx.textContent = on ? '⤡' : '⤢'; mx.title = on ? 'Restore size' : 'Maximize'; mx.setAttribute('aria-label', mx.title + ' panel'); lsSet(key + '.max', on ? '1' : ''); redrawModal(m); };
+  mx.onclick = () => setMax(!sh.classList.contains('max'));
+  head.addEventListener('dblclick', e => { if (!e.target.closest('button')) setMax(!sh.classList.contains('max')); });
+  try { const v = JSON.parse(lsGet(key) || 'null'); if (v && v.w > 300 && v.h > 200) { sh.style.width = v.w + 'px'; sh.style.height = v.h + 'px'; } } catch (_) {}
+  if (lsGet(key + '.max')) setMax(true);
+  let t = null;
+  if (window.ResizeObserver) new ResizeObserver(() => {
+    if (m.hidden || sh.classList.contains('max')) return;
+    if (sh.style.width || sh.style.height) { clearTimeout(t); t = setTimeout(() => lsSet(key, JSON.stringify({w: Math.round(sh.offsetWidth), h: Math.round(sh.offsetHeight)})), 300); }
+    redrawModal(m);
+  }).observe(sh);
+});
+function redrawModal(m) { if (m.id === 'editModal' && !m.hidden) requestAnimationFrame(drawEdit); }
 let mapping = false;
 function setMapping(on) { mapping = on; setOn($('#btnMapKey'), on); setStatus(on ? `MAP: press a key or hit a MIDI pad for PAD ${(S.sel % 16) + 1} (Esc cancels)` : '', on); }
 const SHORTCUT_CODES = new Set(['Space']);
@@ -1741,7 +1760,7 @@ $('#midiCh').onchange = e => { S.midiCh = +e.target.value; lsSet('midiCh', S.mid
 $('#midiClock').onchange = e => { S.clock = e.target.value; lsSet('clock', S.clock); };
 $('#btnResetKeys').onclick = () => { keyMap = defaultKeys(); renderPads(); updateScreen(); dirty(); toast('Keys reset to default'); };
 $('#btnResetMidi').onclick = () => { midiMap = defaultMidi(); dirty(); toast('MIDI map reset (notes 36–51)'); };
-$('#hcToggle').onchange = e => { document.body.classList.toggle('hc', e.target.checked); lsSet('hc', e.target.checked ? '1' : ''); };
+$('#hcToggle').onchange = e => { document.body.classList.toggle('high-contrast', e.target.checked); lsSet('hc', e.target.checked ? '1' : ''); };
 let newArm = null;
 $('#btnNew').onclick = async () => {
   const b = $('#btnNew');
@@ -1888,7 +1907,7 @@ async function boot() {
   if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) $('#bootHint').hidden = false;
   loadBinds();
   buildPads(); buildGrid(); meterLoop();
-  if (lsGet('hc')) { document.body.classList.add('hc'); $('#hcToggle').checked = true; }
+  if (lsGet('hc')) { document.body.classList.add('high-contrast'); $('#hcToggle').checked = true; }
   S.midiIn = lsGet('midiIn') || 'all'; S.midiOut = lsGet('midiOut') || ''; { const mc = lsGet('midiCh'); S.midiCh = mc == null ? 9 : clamp(+mc || 0, 0, 15); } S.clock = lsGet('clock') || 'internal';
   $('#midiClock').value = S.clock; $('#midiCh').value = S.midiCh;
   let restored = false;
