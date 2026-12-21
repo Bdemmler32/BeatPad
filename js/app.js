@@ -1,6 +1,7 @@
 /* BeatPad SP-16 — application */
 (() => {
 'use strict';
+if (typeof window.structuredClone !== 'function') window.structuredClone = o => JSON.parse(JSON.stringify(o));
 let popDocs = () => [];
 const $ = s => { const r = document.querySelector(s); if (r) return r; for (const d of popDocs()) { const x = d.querySelector(s); if (x) return x; } return null; };
 const $$ = s => [...document.querySelectorAll(s), ...popDocs().flatMap(d => [...d.querySelectorAll(s)])];
@@ -2445,14 +2446,26 @@ function chime() {
 }
 async function powerOn() {
   if (powered || $('#power').disabled) return;
-  try { initAudio(); await ctx.resume(); } catch (e) { return; }
-  powered = true; $('#chassis').classList.remove('off'); $('#power').setAttribute('aria-checked', 'true'); syncPopClasses();
+  try { initAudio(); } catch (e) { showAudioError && showAudioError(e); return; }
+  if (!ctx) return;
+  // Safari can leave resume() pending (tab not focused, output device busy): never let that block power-on.
+  try { await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 700))]); } catch (_) {}
+  if (ctx.state !== 'running') armAudioUnlock();
+  powered = true; $('#chassis').classList.remove('off'); $('#power').setAttribute('aria-checked', 'true'); syncPopClasses(); watchAudioState();
   if (!POP.restored) { POP.restored = true; restorePops(); }
   chime(); setStatus('BEATPAD SP-16 · READY');
   ORDER.forEach((slot, k) => setTimeout(() => flashPad(S.bank * 16 + slot, .7), 120 + ((3 - (k >> 2)) + (k % 4)) * 45));
   requestAnimationFrame(() => drawWave());
   if (!everPowered) { everPowered = true; if (!lsGet('tour')) setTimeout(() => tour.start(), 800); }
 }
+function armAudioUnlock() {
+  if (armAudioUnlock.on) return; armAudioUnlock.on = true;
+  toast('Tap any pad or key to start the sound');
+  const go = () => { if (!ctx) return; ctx.resume().then(() => { if (ctx.state === 'running') { armAudioUnlock.on = false; ['pointerdown', 'keydown', 'touchend'].forEach(ev => document.removeEventListener(ev, go, true)); } }).catch(() => {}); };
+  ['pointerdown', 'keydown', 'touchend'].forEach(ev => document.addEventListener(ev, go, true));
+}
+/* Safari suspends or interrupts audio when the output device changes or after a call; wake it on the next touch. */
+function watchAudioState() { if (!ctx || watchAudioState.on) return; watchAudioState.on = true; ctx.addEventListener('statechange', () => { if (powered && ctx.state !== 'running' && ctx.state !== 'closed') armAudioUnlock(); }); }
 function powerOff() {
   if (!powered) return;
   stop(); if (micState !== 'idle') toggleMic(); if (takeRec) toggleTake(); [...held.keys()].forEach(padUp);
